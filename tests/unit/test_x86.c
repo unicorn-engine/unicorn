@@ -2891,6 +2891,153 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_x86_x87_fsqrt_fpsw(void)
+{
+    // fninit; fld qword ptr [eax]; fsqrt; fnstsw ax
+    const char code_f64[] = "\xdb\xe3\xdd\x00\xd9\xfa\xdf\xe0";
+    // fninit; fld tbyte ptr [eax]; fsqrt; fnstsw ax
+    const char code_f80[] = "\xdb\xe3\xdb\x28\xd9\xfa\xdf\xe0";
+    // fninit; fldz; fsqrt; fnstsw ax
+    const char code_fldz[] = "\xdb\xe3\xd9\xee\xd9\xfa\xdf\xe0";
+    // fninit; fld qword ptr [eax]; fsqrt; fclex; fld qword ptr [edx]; fsqrt
+    const char code_fclex[] = "\xdb\xe3\xdd\x00\xd9\xfa\xdb\xe2\xdd\x02\xd9\xfa";
+    // fninit; fldcw word ptr [edx]; fld qword ptr [eax]; fsqrt
+    const char code_unmasked[] = "\xdb\xe3\xd9\x2a\xdd\x00\xd9\xfa";
+
+    const uint64_t val_2_0 = LEINT64(0x4000000000000000ULL);
+    const uint64_t val_4_0 = LEINT64(0x4010000000000000ULL);
+    const uint64_t val_neg1_0 = LEINT64(0xbff0000000000000ULL);
+    const uint64_t val_neg0_0 = LEINT64(0x8000000000000000ULL);
+    const uint64_t val_pinf = LEINT64(0x7ff0000000000000ULL);
+    const uint8_t val_qnan[10] = {0x00, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0xc0, 0xff, 0x7f};
+    const uint8_t val_snan[10] = {0x01, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0x80, 0xff, 0x7f};
+    const uint8_t fpcw_unmask_pe[2] = {0x5f, 0x03}; // 0x035f: PM (bit 5) = 0
+
+    uc_engine *uc;
+    uint32_t data_addr = (uint32_t)(code_start + code_len);
+    uint32_t data2_addr = data_addr + 0x100;
+    uint16_t fpsw = 0;
+    uint32_t eax = 0;
+
+    // 1. Inexact sqrt(2.0): FPSW must have TOP=7 and PE (bit 5) -> 0x3820
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_f64,
+                    sizeof(code_f64) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, &val_2_0, sizeof(val_2_0)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_f64) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+    TEST_CHECK(fpsw == 0x3820);
+    TEST_CHECK((eax & 0xffff) == 0x3820);
+    OK(uc_close(uc));
+
+    // 2. Exact sqrt(4.0): PE must remain clear -> 0x3800
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_f64,
+                    sizeof(code_f64) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, &val_4_0, sizeof(val_4_0)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_f64) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+    TEST_CHECK(fpsw == 0x3800);
+    TEST_CHECK((eax & 0xffff) == 0x3800);
+    OK(uc_close(uc));
+
+    // 3. Exact sqrt(+0.0): PE must remain clear -> 0x3800
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_fldz,
+                    sizeof(code_fldz) - 1);
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_fldz) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    TEST_CHECK(fpsw == 0x3800);
+    OK(uc_close(uc));
+
+    // 4. Exact sqrt(-0.0): neither PE nor IE should be set
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_f64,
+                    sizeof(code_f64) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, &val_neg0_0, sizeof(val_neg0_0)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_f64) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    TEST_CHECK((fpsw & 0x003f) == 0);
+    OK(uc_close(uc));
+
+    // 5. sqrt(+Inf): neither PE nor IE should be set
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_f64,
+                    sizeof(code_f64) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, &val_pinf, sizeof(val_pinf)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_f64) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    TEST_CHECK((fpsw & 0x003f) == 0);
+    OK(uc_close(uc));
+
+    // 6. sqrt(-1.0): IE (bit 0) set, PE (bit 5) clear
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_f64,
+                    sizeof(code_f64) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, &val_neg1_0, sizeof(val_neg1_0)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_f64) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    TEST_CHECK((fpsw & 0x0021) == 0x0001);
+    OK(uc_close(uc));
+
+    // 7. sqrt(qNaN): neither PE nor IE should be set
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_f80,
+                    sizeof(code_f80) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, val_qnan, sizeof(val_qnan)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_f80) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    TEST_CHECK((fpsw & 0x003f) == 0);
+    OK(uc_close(uc));
+
+    // 8. sqrt(sNaN): IE (bit 0) set, PE (bit 5) clear
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_f80,
+                    sizeof(code_f80) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, val_snan, sizeof(val_snan)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_f80) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    TEST_CHECK((fpsw & 0x0021) == 0x0001);
+    OK(uc_close(uc));
+
+    // 9. Stale softfloat flag must not leak past FCLEX into exact sqrt(4.0)
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_fclex,
+                    sizeof(code_fclex) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, &val_2_0, sizeof(val_2_0)));
+    OK(uc_mem_write(uc, data2_addr, &val_4_0, sizeof(val_4_0)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_reg_write(uc, UC_X86_REG_EDX, &data2_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_fclex) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    TEST_CHECK(fpsw == 0x3000);
+    OK(uc_close(uc));
+
+    // 10. Unmasked PE in FPCW must also assert SE (bit 7) and B (bit 15)
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_unmasked,
+                    sizeof(code_unmasked) - 1);
+    OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, data_addr, &val_2_0, sizeof(val_2_0)));
+    OK(uc_mem_write(uc, data2_addr, fpcw_unmask_pe, sizeof(fpcw_unmask_pe)));
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &data_addr));
+    OK(uc_reg_write(uc, UC_X86_REG_EDX, &data2_addr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_unmasked) - 1, 0,
+                    0));
+    OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+    TEST_CHECK(fpsw == 0xb8a0);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +3125,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_x87_fsqrt_fpsw", test_x86_x87_fsqrt_fpsw},
     {NULL, NULL}};
