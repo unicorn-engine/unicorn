@@ -926,11 +926,29 @@ void helper_fyl2xp1(CPUX86State *env)
 
 void helper_fsqrt(CPUX86State *env)
 {
+    int old_exp_flags;
+    int new_exp_flags;
+    int fpus_flags = 0;
+
     if (floatx80_is_neg(ST0)) {
         env->fpus &= ~0x4700;  /* (C3,C2,C1,C0) <-- 0000 */
         env->fpus |= 0x400;
     }
+    old_exp_flags = get_float_exception_flags(&env->fp_status);
+    set_float_exception_flags(0, &env->fp_status);
     ST0 = floatx80_sqrt(ST0, &env->fp_status);
+    new_exp_flags = get_float_exception_flags(&env->fp_status);
+    set_float_exception_flags(new_exp_flags | old_exp_flags, &env->fp_status);
+
+    if (new_exp_flags & float_flag_invalid) {
+        fpus_flags |= FPUS_IE;
+    }
+    if (new_exp_flags & float_flag_inexact) {
+        fpus_flags |= FPUS_PE;
+    }
+    if (fpus_flags) {
+        fpu_set_exception(env, fpus_flags);
+    }
 }
 
 void helper_fsincos(CPUX86State *env)
