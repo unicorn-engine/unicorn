@@ -11819,24 +11819,13 @@ static void disas_simd_three_reg_same_fp16(DisasContext *s, uint32_t insn)
         return;
     }
 
-    if (!fp_access_check(s)) {
-        return;
-    }
-
     /* For these floating point ops, the U, a and opcode bits
      * together indicate the operation.
      */
     opcode = extract32(insn, 11, 3);
     u = extract32(insn, 29, 1);
     a = extract32(insn, 23, 1);
-    is_q = extract32(insn, 30, 1);
-    rm = extract32(insn, 16, 5);
-    rn = extract32(insn, 5, 5);
-    rd = extract32(insn, 0, 5);
-
-    fpopcode = opcode | (a << 3) |  (u << 4);
-    datasize = is_q ? 128 : 64;
-    elements = datasize / 16;
+    fpopcode = opcode | (a << 3) | (u << 4);
 
     switch (fpopcode) {
     case 0x10: /* FMAXNMP */
@@ -11846,7 +11835,42 @@ static void disas_simd_three_reg_same_fp16(DisasContext *s, uint32_t insn)
     case 0x1e: /* FMINP */
         pairwise = true;
         break;
+    case 0x00: /* FMAXNM */
+    case 0x01: /* FMLA */
+    case 0x02: /* FADD */
+    case 0x03: /* FMULX */
+    case 0x04: /* FCMEQ */
+    case 0x06: /* FMAX */
+    case 0x07: /* FRECPS */
+    case 0x08: /* FMINNM */
+    case 0x09: /* FMLS */
+    case 0x0a: /* FSUB */
+    case 0x0e: /* FMIN */
+    case 0x0f: /* FRSQRTS */
+    case 0x13: /* FMUL */
+    case 0x14: /* FCMGE */
+    case 0x15: /* FACGE */
+    case 0x17: /* FDIV */
+    case 0x1a: /* FABD */
+    case 0x1c: /* FCMGT */
+    case 0x1d: /* FACGT */
+        break;
+    default:
+        unallocated_encoding(s);
+        return;
     }
+
+    if (!fp_access_check(s)) {
+        return;
+    }
+
+    is_q = extract32(insn, 30, 1);
+    rm = extract32(insn, 16, 5);
+    rn = extract32(insn, 5, 5);
+    rd = extract32(insn, 0, 5);
+
+    datasize = is_q ? 128 : 64;
+    elements = datasize / 16;
 
     fpst = get_fpstatus_ptr(tcg_ctx, true);
 

@@ -1025,6 +1025,119 @@ static void test_arm64_context_cp_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_arm64_fp16_three_same_unallocated(void)
+{
+    static const uint32_t unalloc_insns[] = {
+        0x0ed92cfb, /* fpop 0x0d (U=0, a=1, opcode=5), repro from #2500 */
+        0x0ec02c00, /* fpop 0x0d (Q=0, U=0, a=1, opcode=5) */
+        0x4ec02c00, /* fpop 0x0d (Q=1, U=0, a=1, opcode=5) */
+        0x0e402c00, /* fpop 0x05 (Q=0, U=0, a=0, opcode=5) */
+        0x4ec01c00, /* fpop 0x0b (Q=1, U=0, a=1, opcode=3) */
+        0x0ec02400, /* fpop 0x0c (Q=0, U=0, a=1, opcode=4) */
+        0x2e400c00, /* fpop 0x11 (Q=0, U=1, a=0, opcode=1) */
+        0x6ec00c00, /* fpop 0x19 (Q=1, U=1, a=1, opcode=1) */
+        0x6ec01c00, /* fpop 0x1b (Q=1, U=1, a=1, opcode=3) */
+        0x6ec03c00, /* fpop 0x1f (Q=1, U=1, a=1, opcode=7) */
+    };
+
+    for (size_t i = 0; i < sizeof(unalloc_insns) / sizeof(unalloc_insns[0]);
+         i++) {
+        uc_engine *uc;
+        uint32_t insn = LEINT32(unalloc_insns[i]);
+        uint64_t cpacr = 3 << 20;
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)&insn,
+                        sizeof(insn), UC_CPU_ARM64_MAX);
+        OK(uc_reg_write(uc, UC_ARM64_REG_CPACR_EL1, &cpacr));
+
+        uc_assert_err(UC_ERR_EXCEPTION,
+                      uc_emu_start(uc, code_start, code_start + sizeof(insn),
+                                   0, 1));
+        OK(uc_close(uc));
+    }
+}
+
+static uint64_t pack_h4(uint16_t e0, uint16_t e1, uint16_t e2, uint16_t e3)
+{
+    return (uint64_t)e0 | ((uint64_t)e1 << 16) | ((uint64_t)e2 << 32) |
+           ((uint64_t)e3 << 48);
+}
+
+static void test_arm64_fp16_three_same_valid(void)
+{
+    uc_engine *uc;
+    uint64_t cpacr = 3 << 20;
+    uint64_t v0[2], v1[2], v2[2];
+    uint32_t insn;
+
+    OK(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &uc));
+    OK(uc_ctl_set_cpu_model(uc, UC_CPU_ARM64_MAX));
+    OK(uc_mem_map(uc, code_start, code_len, UC_PROT_ALL));
+    OK(uc_reg_write(uc, UC_ARM64_REG_CPACR_EL1, &cpacr));
+
+    /* fadd v0.4h, v1.4h, v2.4h */
+    insn = LEINT32(0x0e421420);
+    v1[0] = pack_h4(0x3c00, 0x4000, 0x4200, 0x4400); /* 1.0, 2.0, 3.0, 4.0 */
+    v1[1] = 0;
+    v2[0] = pack_h4(0x3c00, 0x3c00, 0x4000, 0x4200); /* 1.0, 1.0, 2.0, 3.0 */
+    v2[1] = 0;
+    v0[0] = UINT64_MAX;
+    v0[1] = UINT64_MAX;
+    OK(uc_mem_write(uc, code_start, &insn, sizeof(insn)));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V0, v0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, v1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, v2));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(insn), 0, 1));
+    OK(uc_reg_read(uc, UC_ARM64_REG_V0, v0));
+    TEST_CHECK(v0[0] == pack_h4(0x4000, 0x4200, 0x4500, 0x4700)); /* 2, 3, 5, 7 */
+    TEST_CHECK(v0[1] == 0);
+
+    /* fmul v0.8h, v1.8h, v2.8h */
+    insn = LEINT32(0x6e421c20);
+    v1[0] = pack_h4(0x3c00, 0x4000, 0x4200, 0x4400); /* 1, 2, 3, 4 */
+    v1[1] = pack_h4(0x3c00, 0x4000, 0x4200, 0x4400); /* 1, 2, 3, 4 */
+    v2[0] = pack_h4(0x4000, 0x4000, 0x4000, 0x4000); /* 2, 2, 2, 2 */
+    v2[1] = pack_h4(0x3800, 0x3800, 0x3800, 0x3800); /* 0.5, 0.5, 0.5, 0.5 */
+    OK(uc_mem_write(uc, code_start, &insn, sizeof(insn)));
+    OK(uc_ctl_remove_cache(uc, code_start, code_start + sizeof(insn)));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, v1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, v2));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(insn), 0, 1));
+    OK(uc_reg_read(uc, UC_ARM64_REG_V0, v0));
+    TEST_CHECK(v0[0] == pack_h4(0x4000, 0x4400, 0x4600, 0x4800)); /* 2, 4, 6, 8 */
+    TEST_CHECK(v0[1] == pack_h4(0x3800, 0x3c00, 0x3e00, 0x4000)); /* 0.5, 1, 1.5, 2 */
+
+    /* faddp v0.4h, v1.4h, v2.4h */
+    insn = LEINT32(0x2e421420);
+    v1[0] = pack_h4(0x3c00, 0x4000, 0x4200, 0x4400); /* 1, 2, 3, 4 */
+    v1[1] = 0;
+    v2[0] = pack_h4(0x3c00, 0x3c00, 0x4000, 0x4200); /* 1, 1, 2, 3 */
+    v2[1] = 0;
+    OK(uc_mem_write(uc, code_start, &insn, sizeof(insn)));
+    OK(uc_ctl_remove_cache(uc, code_start, code_start + sizeof(insn)));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, v1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, v2));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(insn), 0, 1));
+    OK(uc_reg_read(uc, UC_ARM64_REG_V0, v0));
+    TEST_CHECK(v0[0] == pack_h4(0x4200, 0x4700, 0x4000, 0x4500)); /* 3, 7, 2, 5 */
+    TEST_CHECK(v0[1] == 0);
+
+    /* fcmeq v0.4h, v1.4h, v2.4h */
+    insn = LEINT32(0x0e422420);
+    v1[0] = pack_h4(0x3c00, 0x4000, 0x4200, 0x4400); /* 1, 2, 3, 4 */
+    v2[0] = pack_h4(0x3c00, 0x3c00, 0x4200, 0x4500); /* 1, 1, 3, 5 */
+    OK(uc_mem_write(uc, code_start, &insn, sizeof(insn)));
+    OK(uc_ctl_remove_cache(uc, code_start, code_start + sizeof(insn)));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, v1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, v2));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(insn), 0, 1));
+    OK(uc_reg_read(uc, UC_ARM64_REG_V0, v0));
+    TEST_CHECK(v0[0] == pack_h4(0xffff, 0x0000, 0xffff, 0x0000));
+    TEST_CHECK(v0[1] == 0);
+
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1050,4 +1163,8 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_context_hw_breakpoint",
               test_arm64_context_hw_breakpoint},
              {"test_arm64_context_cp_reg", test_arm64_context_cp_reg},
+             {"test_arm64_fp16_three_same_unallocated",
+              test_arm64_fp16_three_same_unallocated},
+             {"test_arm64_fp16_three_same_valid",
+              test_arm64_fp16_three_same_valid},
              {NULL, NULL}};
