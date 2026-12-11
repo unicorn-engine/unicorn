@@ -585,6 +585,44 @@ static void test_context_nested_restore(void)
     OK(uc_close(uc));
 }
 
+// Test requires UC_ARCH_M68K.
+#ifdef UNICORN_HAS_M68K
+static void test_context_foreign_engine(void)
+{
+    uc_engine *uc;
+    uc_engine *uc2;
+    uc_engine *uc3;
+    uc_engine *uc4;
+    uc_context *ctx;
+
+    OK(uc_open(UC_ARCH_X86, UC_MODE_64, &uc));
+    OK(uc_open(UC_ARCH_M68K, UC_MODE_BIG_ENDIAN, &uc2));
+    OK(uc_open(UC_ARCH_X86, UC_MODE_32, &uc3));
+    OK(uc_open(UC_ARCH_X86, UC_MODE_64, &uc4));
+
+    OK(uc_context_alloc(uc, &ctx));
+    OK(uc_context_save(uc, ctx));
+
+    // ctx->data is sized for CPUX86State, an order of magnitude larger than
+    // the m68k context area, and the mode picks the register layout, so
+    // neither of these engines may touch this context.
+    uc_assert_err(UC_ERR_ARG, uc_context_save(uc2, ctx));
+    uc_assert_err(UC_ERR_ARG, uc_context_restore(uc2, ctx));
+    uc_assert_err(UC_ERR_ARG, uc_context_save(uc3, ctx));
+    uc_assert_err(UC_ERR_ARG, uc_context_restore(uc3, ctx));
+
+    // A separate engine of the same arch and mode is still accepted.
+    OK(uc_context_restore(uc, ctx));
+    OK(uc_context_restore(uc4, ctx));
+
+    OK(uc_context_free(ctx));
+    OK(uc_close(uc));
+    OK(uc_close(uc2));
+    OK(uc_close(uc3));
+    OK(uc_close(uc4));
+}
+#endif
+
 static bool test_tlb_clear_tlb(uc_engine *uc, uint64_t addr, uc_mem_type type,
                                uc_tlb_entry *result, void *user_data)
 {
@@ -769,6 +807,9 @@ TEST_LIST = {
     {"test_uc_emu_stop_set_ip", test_uc_emu_stop_set_ip},
     {"test_uc_set_ip_write_apis", test_uc_set_ip_write_apis},
     {"test_context_nested_restore", test_context_nested_restore},
+#ifdef UNICORN_HAS_M68K
+    {"test_context_foreign_engine", test_context_foreign_engine},
+#endif
     {"test_tlb_clear", test_tlb_clear},
     {"test_noexec", test_noexec},
     {"test_add_block_hook", test_add_block_hook},

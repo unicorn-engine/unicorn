@@ -2373,11 +2373,24 @@ size_t uc_context_size(uc_engine *uc)
     }
 }
 
+// A context is only meaningful to the engine that allocated it: data[] is
+// sized from that engine's uc_context_size(), and both the size and the
+// register layout depend on the arch and the mode.
+static bool context_matches_engine(uc_engine *uc, uc_context *context)
+{
+    return context->arch == uc->arch && context->mode == uc->mode;
+}
+
 UNICORN_EXPORT
 uc_err uc_context_save(uc_engine *uc, uc_context *context)
 {
     UC_INIT(uc);
     uc_err ret = UC_ERR_OK;
+
+    if (!context_matches_engine(uc, context)) {
+        restore_jit_state(uc);
+        return UC_ERR_ARG;
+    }
 
     if (uc->context_content & UC_CTL_CONTEXT_MEMORY) {
         if (!context->fv) {
@@ -2662,6 +2675,11 @@ uc_err uc_context_restore(uc_engine *uc, uc_context *context)
 {
     UC_INIT(uc);
     uc_err ret;
+
+    if (!context_matches_engine(uc, context)) {
+        restore_jit_state(uc);
+        return UC_ERR_ARG;
+    }
 
     if (uc->context_content & UC_CTL_CONTEXT_MEMORY) {
         uc->snapshot_level = context->snapshot_level;
