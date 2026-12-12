@@ -99,6 +99,12 @@ static void hook_invalidate_region(void *key, void *data, void *opaq)
     uc->uc_invalidate_tb(uc, region->start, region->length);
 }
 
+static void hook_destroy(struct hook *h)
+{
+    g_hash_table_destroy(h->hooked_regions);
+    free(h);
+}
+
 static void hook_delete(void *data)
 {
     struct hook *h = (struct hook *)data;
@@ -106,8 +112,7 @@ static void hook_delete(void *data)
     h->refs--;
 
     if (h->refs == 0) {
-        g_hash_table_destroy(h->hooked_regions);
-        free(h);
+        hook_destroy(h);
     }
 }
 
@@ -1940,7 +1945,7 @@ uc_err uc_hook_add(uc_engine *uc, uc_hook *hh, int type, void *callback,
 
         if (uc->insn_hook_validate) {
             if (!uc->insn_hook_validate(hook->insn)) {
-                free(hook);
+                hook_destroy(hook);
                 restore_jit_state(uc);
                 return UC_ERR_HOOK;
             }
@@ -1948,13 +1953,13 @@ uc_err uc_hook_add(uc_engine *uc, uc_hook *hh, int type, void *callback,
 
         if (uc->hook_insert) {
             if (hook_insert(&uc->hook[UC_HOOK_INSN_IDX], hook) == NULL) {
-                free(hook);
+                hook_destroy(hook);
                 restore_jit_state(uc);
                 return UC_ERR_NOMEM;
             }
         } else {
             if (hook_append(&uc->hook[UC_HOOK_INSN_IDX], hook) == NULL) {
-                free(hook);
+                hook_destroy(hook);
                 restore_jit_state(uc);
                 return UC_ERR_NOMEM;
             }
@@ -1975,7 +1980,7 @@ uc_err uc_hook_add(uc_engine *uc, uc_hook *hh, int type, void *callback,
 
         if (uc->opcode_hook_invalidate) {
             if (!uc->opcode_hook_invalidate(hook->op, hook->op_flags)) {
-                free(hook);
+                hook_destroy(hook);
                 restore_jit_state(uc);
                 return UC_ERR_HOOK;
             }
@@ -1983,13 +1988,13 @@ uc_err uc_hook_add(uc_engine *uc, uc_hook *hh, int type, void *callback,
 
         if (uc->hook_insert) {
             if (hook_insert(&uc->hook[UC_HOOK_TCG_OPCODE_IDX], hook) == NULL) {
-                free(hook);
+                hook_destroy(hook);
                 restore_jit_state(uc);
                 return UC_ERR_NOMEM;
             }
         } else {
             if (hook_append(&uc->hook[UC_HOOK_TCG_OPCODE_IDX], hook) == NULL) {
-                free(hook);
+                hook_destroy(hook);
                 restore_jit_state(uc);
                 return UC_ERR_NOMEM;
             }
@@ -2005,13 +2010,13 @@ uc_err uc_hook_add(uc_engine *uc, uc_hook *hh, int type, void *callback,
             if (i < UC_HOOK_MAX) {
                 if (uc->hook_insert) {
                     if (hook_insert(&uc->hook[i], hook) == NULL) {
-                        free(hook);
+                        hook_destroy(hook);
                         restore_jit_state(uc);
                         return UC_ERR_NOMEM;
                     }
                 } else {
                     if (hook_append(&uc->hook[i], hook) == NULL) {
-                        free(hook);
+                        hook_destroy(hook);
                         restore_jit_state(uc);
                         return UC_ERR_NOMEM;
                     }
@@ -2025,7 +2030,7 @@ uc_err uc_hook_add(uc_engine *uc, uc_hook *hh, int type, void *callback,
     // we didn't use the hook
     // TODO: return an error?
     if (hook->refs == 0) {
-        free(hook);
+        hook_destroy(hook);
     }
 
     restore_jit_state(uc);
