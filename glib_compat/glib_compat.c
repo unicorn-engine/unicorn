@@ -188,9 +188,8 @@ GList *g_list_remove_link(GList *list, GList *llink)
 
 // code copied from glib/glist.c, version 2.28.0
 static GList *g_list_sort_merge(GList *l1,
-        GList     *l2,
-        GFunc     compare_func,
-        gpointer  user_data)
+        GList        *l2,
+        GCompareFunc  compare_func)
 {
     GList list, *l, *lprev;
     gint cmp;
@@ -200,7 +199,7 @@ static GList *g_list_sort_merge(GList *l1,
 
     while (l1 && l2)
     {
-        cmp = ((GCompareDataFunc) compare_func) (l1->data, l2->data, user_data);
+        cmp = compare_func (l1->data, l2->data);
 
         if (cmp <= 0)
         {
@@ -223,8 +222,7 @@ static GList *g_list_sort_merge(GList *l1,
 }
 
 static GList *g_list_sort_real(GList *list,
-        GFunc     compare_func,
-        gpointer  user_data)
+        GCompareFunc  compare_func)
 {
     GList *l1, *l2;
 
@@ -245,10 +243,9 @@ static GList *g_list_sort_real(GList *list,
     l2 = l1->next;
     l1->next = NULL;
 
-    return g_list_sort_merge (g_list_sort_real (list, compare_func, user_data),
-            g_list_sort_real (l2, compare_func, user_data),
-            compare_func,
-            user_data);
+    return g_list_sort_merge (g_list_sort_real (list, compare_func),
+            g_list_sort_real (l2, compare_func),
+            compare_func);
 }
 
 /**
@@ -278,7 +275,7 @@ static GList *g_list_sort_real(GList *list,
  **/
 GList *g_list_sort (GList *list, GCompareFunc  compare_func)
 {
-    return g_list_sort_real (list, (GFunc) compare_func, NULL);
+    return g_list_sort_real (list, compare_func);
 }
 
 /* END of g_list related functions */
@@ -327,8 +324,7 @@ GSList *g_slist_prepend(GSList *list, gpointer data)
 
 static GSList *g_slist_sort_merge (GSList *l1,
         GSList *l2,
-        GFunc compare_func,
-        gpointer user_data)
+        GCompareFunc compare_func)
 {
     GSList list, *l;
     gint cmp;
@@ -337,7 +333,7 @@ static GSList *g_slist_sort_merge (GSList *l1,
 
     while (l1 && l2)
     {
-        cmp = ((GCompareDataFunc) compare_func) (l1->data, l2->data, user_data);
+        cmp = compare_func (l1->data, l2->data);
 
         if (cmp <= 0)
         {
@@ -356,8 +352,7 @@ static GSList *g_slist_sort_merge (GSList *l1,
 }
 
 static GSList *g_slist_sort_real (GSList *list,
-        GFunc compare_func,
-        gpointer user_data)
+        GCompareFunc compare_func)
 {
     GSList *l1, *l2;
 
@@ -378,10 +373,9 @@ static GSList *g_slist_sort_real (GSList *list,
     l2 = l1->next;
     l1->next = NULL;
 
-    return g_slist_sort_merge (g_slist_sort_real (list, compare_func, user_data),
-            g_slist_sort_real (l2, compare_func, user_data),
-            compare_func,
-            user_data);
+    return g_slist_sort_merge (g_slist_sort_real (list, compare_func),
+            g_slist_sort_real (l2, compare_func),
+            compare_func);
 }
 
 /**
@@ -400,7 +394,7 @@ static GSList *g_slist_sort_real (GSList *list,
 GSList *g_slist_sort (GSList *list,
         GCompareFunc  compare_func)
 {
-    return g_slist_sort_real (list, (GFunc) compare_func, NULL);
+    return g_slist_sort_real (list, compare_func);
 }
 
 /* END of g_slist related functions */

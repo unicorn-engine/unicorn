@@ -79,6 +79,7 @@ struct _GTree
 {
     GTreeNode        *root;
     GCompareDataFunc  key_compare;
+    GCompareFunc      key_compare_nodata;
     GDestroyNotify    key_destroy_func;
     GDestroyNotify    value_destroy_func;
     gpointer          key_compare_data;
@@ -144,6 +145,36 @@ static GTreeNode *g_tree_node_new (gpointer key, gpointer value)
     return node;
 }
 
+static inline gint g_tree_compare (const GTree *tree,
+        gconstpointer a,
+        gconstpointer b)
+{
+    if (tree->key_compare_nodata)
+        return tree->key_compare_nodata (a, b);
+    return tree->key_compare (a, b, tree->key_compare_data);
+}
+
+static GTree *g_tree_new_internal (GCompareFunc     key_compare_nodata,
+        GCompareDataFunc key_compare,
+        gpointer         key_compare_data,
+        GDestroyNotify   key_destroy_func,
+        GDestroyNotify   value_destroy_func)
+{
+    GTree *tree;
+
+    tree = g_slice_new (GTree);
+    tree->root               = NULL;
+    tree->key_compare        = key_compare;
+    tree->key_compare_nodata = key_compare_nodata;
+    tree->key_destroy_func   = key_destroy_func;
+    tree->value_destroy_func = value_destroy_func;
+    tree->key_compare_data   = key_compare_data;
+    tree->nnodes             = 0;
+    tree->ref_count          = 1;
+
+    return tree;
+}
+
 /**
  * g_tree_new:
  * @key_compare_func: the function used to order the nodes in the #GTree.
@@ -160,8 +191,7 @@ GTree *g_tree_new (GCompareFunc key_compare_func)
 {
     g_return_val_if_fail (key_compare_func != NULL, NULL);
 
-    return g_tree_new_full ((GCompareDataFunc) key_compare_func, NULL,
-            NULL, NULL);
+    return g_tree_new_internal (key_compare_func, NULL, NULL, NULL, NULL);
 }
 
 /**
@@ -203,20 +233,10 @@ GTree *g_tree_new_full (GCompareDataFunc key_compare_func,
         GDestroyNotify   key_destroy_func,
         GDestroyNotify   value_destroy_func)
 {
-    GTree *tree;
-
     g_return_val_if_fail (key_compare_func != NULL, NULL);
 
-    tree = g_slice_new (GTree);
-    tree->root               = NULL;
-    tree->key_compare        = key_compare_func;
-    tree->key_destroy_func   = key_destroy_func;
-    tree->value_destroy_func = value_destroy_func;
-    tree->key_compare_data   = key_compare_data;
-    tree->nnodes             = 0;
-    tree->ref_count          = 1;
-
-    return tree;
+    return g_tree_new_internal (NULL, key_compare_func, key_compare_data,
+            key_destroy_func, value_destroy_func);
 }
 
 static inline GTreeNode *g_tree_first_node (GTree *tree)
@@ -429,7 +449,7 @@ static void g_tree_insert_internal (GTree *tree, gpointer key, gpointer value, g
 
     while (1)
     {
-        int cmp = tree->key_compare (key, node->key, tree->key_compare_data);
+        int cmp = g_tree_compare (tree, key, node->key);
 
         if (cmp == 0)
         {
@@ -610,7 +630,7 @@ static gboolean g_tree_remove_internal (GTree *tree, gconstpointer key, gboolean
 
     while (1)
     {
-        int cmp = tree->key_compare (key, node->key, tree->key_compare_data);
+        int cmp = g_tree_compare (tree, key, node->key);
 
         if (cmp == 0)
             break;
@@ -1061,7 +1081,7 @@ static GTreeNode *g_tree_find_node (GTree *tree, gconstpointer key)
 
     while (1)
     {
-        cmp = tree->key_compare (key, node->key, tree->key_compare_data);
+        cmp = g_tree_compare (tree, key, node->key);
         if (cmp == 0)
             return node;
         else if (cmp < 0)
