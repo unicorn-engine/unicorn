@@ -1032,6 +1032,71 @@ static void test_arm_svc_hvc_syndrome(void)
     OK(uc_close(uc));
 }
 
+static void test_arm_vcmla_idx_d(void)
+{
+    uc_engine *uc;
+    // vcmla.f32 d0, d13, d2[0], #0
+    char code[] = "\x02\x08\x8d\xfe";
+    uint32_t r_fpexc = 0x40000000; // FPEXC.EN
+    uint64_t r_d0 = 0x400000003f800000;
+    uint64_t r_d1 = 0x4040000040400000;
+    uint64_t r_d2 = 0x3f8000003f800000;
+    uint64_t r_d13 = 0x3f8000003f800000;
+    uint64_t r_d14 = 0x40c0000040c00000;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, code, sizeof(code) - 1,
+                    UC_CPU_ARM_MAX);
+    OK(uc_reg_write(uc, UC_ARM_REG_FPEXC, &r_fpexc));
+    OK(uc_reg_write(uc, UC_ARM_REG_D0, &r_d0));
+    OK(uc_reg_write(uc, UC_ARM_REG_D1, &r_d1));
+    OK(uc_reg_write(uc, UC_ARM_REG_D2, &r_d2));
+    OK(uc_reg_write(uc, UC_ARM_REG_D13, &r_d13));
+    OK(uc_reg_write(uc, UC_ARM_REG_D14, &r_d14));
+
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code) - 1, 0, 0));
+
+    OK(uc_reg_read(uc, UC_ARM_REG_D0, &r_d0));
+    OK(uc_reg_read(uc, UC_ARM_REG_D1, &r_d1));
+
+    TEST_CHECK(r_d0 == 0x4040000040000000);
+    // Q=0 writes one D register, so d1 keeps the value written above.
+    TEST_CHECK(r_d1 == 0x4040000040400000);
+
+    OK(uc_close(uc));
+}
+
+static void test_arm_thumb_vcmla_idx_d(void)
+{
+    uc_engine *uc;
+    // vcmla.f32 d14, d9, d0[0], #270
+    char code[] = "\xb9\xfe\x00\xe8";
+    uint32_t r_fpexc = 0x40000000; // FPEXC.EN
+    uint64_t r_d0 = 0x400000003f800000;
+    uint64_t r_d9 = 0x40a0000040a00000;
+    uint64_t r_d10 = 0x3f8000003f800000;
+    uint64_t r_d14 = 0x40c0000040c00000;
+    uint64_t r_d15 = 0x40e0000040e00000;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB, code, sizeof(code) - 1,
+                    UC_CPU_ARM_MAX);
+    OK(uc_reg_write(uc, UC_ARM_REG_FPEXC, &r_fpexc));
+    OK(uc_reg_write(uc, UC_ARM_REG_D0, &r_d0));
+    OK(uc_reg_write(uc, UC_ARM_REG_D9, &r_d9));
+    OK(uc_reg_write(uc, UC_ARM_REG_D10, &r_d10));
+    OK(uc_reg_write(uc, UC_ARM_REG_D14, &r_d14));
+    OK(uc_reg_write(uc, UC_ARM_REG_D15, &r_d15));
+
+    OK(uc_emu_start(uc, code_start | 1, code_start + sizeof(code) - 1, 0, 0));
+
+    OK(uc_reg_read(uc, UC_ARM_REG_D14, &r_d14));
+    OK(uc_reg_read(uc, UC_ARM_REG_D15, &r_d15));
+
+    TEST_CHECK(r_d14 == 0x3f80000041800000);
+    TEST_CHECK(r_d15 == 0x40e0000040e00000);
+
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1063,4 +1128,6 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_cp15_c1_c0_2", test_arm_cp15_c1_c0_2},
              {"test_arm_v7_lpae", test_arm_v7_lpae},
              {"test_arm_svc_hvc_syndrome", test_arm_svc_hvc_syndrome},
+             {"test_arm_vcmla_idx_d", test_arm_vcmla_idx_d},
+             {"test_arm_thumb_vcmla_idx_d", test_arm_thumb_vcmla_idx_d},
              {NULL, NULL}};
