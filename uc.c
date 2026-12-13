@@ -3222,25 +3222,29 @@ static uc_err uc_restore_latest_snapshot(struct uc_struct *uc)
     for (size_t i = uc->unmapped_regions->len; i-- > 0;) {
         mr = g_array_index(uc->unmapped_regions, MemoryRegion *, i);
         // same dirty hack as in memory_moveout see qemu/softmmu/memory.c
-        initial_mr = QTAILQ_FIRST(&mr->subregions);
+        initial_mr = QTAILQ_LAST(&mr->subregions);
         if (!initial_mr) {
             initial_mr = mr;
         }
         /* same dirty hack as in memory_moveout see qemu/softmmu/memory.c */
         level = (intptr_t)mr->container;
-        mr->container = NULL;
 
         if (level < uc->snapshot_level) {
             break;
+        }
+        mr->container = NULL;
+        if (initial_mr->priority >= uc->snapshot_level) {
+            // mapped after this snapshot, it must not come back
+            mr->destructor(mr);
+            g_free(mr);
+            g_array_remove_range(uc->unmapped_regions, i, 1);
+            continue;
         }
         if (memory_overlap(uc, mr->addr, int128_get64(mr->size))) {
             return UC_ERR_MAP;
         }
         uc->memory_movein(uc, mr);
         uc->memory_filter_subregions(mr, uc->snapshot_level);
-        if (initial_mr != mr && QTAILQ_EMPTY(&mr->subregions)) {
-            uc->memory_unmap(uc, subregion);
-        }
         mem_map(uc, initial_mr);
         g_array_remove_range(uc->unmapped_regions, i, 1);
     }

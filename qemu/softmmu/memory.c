@@ -247,13 +247,13 @@ void memory_moveout(struct uc_struct *uc, MemoryRegion *mr)
 {
     hwaddr addr;
     /* A bit dirty, but it works.
-     * The first subregion will be the one with the smalest priority.
+     * Subregions are sorted by descending priority, so the last one has the smallest priority.
      * In case of CoW this will always be the region which is mapped initial and later be moved in the subregion of the container.
      * The initial subregion is the one stored in mapped_blocks
      * Because CoW is done after the snapshot level is increased there is only on subregion with 
      */
     memory_region_transaction_begin();
-    MemoryRegion *mr_block = QTAILQ_FIRST(&mr->subregions);
+    MemoryRegion *mr_block = QTAILQ_LAST(&mr->subregions);
 
     if (!mr_block) {
         mr_block = mr;
