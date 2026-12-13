@@ -448,6 +448,74 @@ static void test_snapshot_unmap(void)
     OK(uc_close(uc));
 }
 
+static void test_snapshot_unmap_nested_restore(void)
+{
+    uc_engine *uc;
+    uc_context *c0, *c1;
+    uint64_t tmp;
+
+    OK(uc_open(UC_ARCH_X86, UC_MODE_64, &uc));
+    OK(uc_ctl_context_mode(uc, UC_CTL_CONTEXT_MEMORY));
+    OK(uc_context_alloc(uc, &c0));
+    OK(uc_context_alloc(uc, &c1));
+    OK(uc_mem_map(uc, 0x1000, 0x1000, UC_PROT_ALL));
+    tmp = 1;
+    OK(uc_mem_write(uc, 0x1000, &tmp, sizeof(tmp)));
+
+    OK(uc_context_save(uc, c0));
+    OK(uc_mem_unmap(uc, 0x1000, 0x1000));
+    OK(uc_context_save(uc, c1));
+
+    OK(uc_context_restore(uc, c1));
+    uc_assert_err(UC_ERR_READ_UNMAPPED,
+                  uc_mem_read(uc, 0x1000, &tmp, sizeof(tmp)));
+
+    OK(uc_context_restore(uc, c0));
+    tmp = 0;
+    OK(uc_mem_read(uc, 0x1000, &tmp, sizeof(tmp)));
+    TEST_CHECK(tmp == 1);
+
+    OK(uc_context_free(c0));
+    OK(uc_context_free(c1));
+    OK(uc_close(uc));
+}
+
+static void test_snapshot_unmap_mapped_after_snapshot(void)
+{
+    uc_engine *uc;
+    uc_context *c0, *c1;
+    uc_mem_region *regions;
+    uint32_t count;
+    uint64_t tmp = 1;
+
+    OK(uc_open(UC_ARCH_X86, UC_MODE_64, &uc));
+    OK(uc_ctl_context_mode(uc, UC_CTL_CONTEXT_MEMORY));
+    OK(uc_context_alloc(uc, &c0));
+    OK(uc_context_alloc(uc, &c1));
+
+    OK(uc_context_save(uc, c0));
+    OK(uc_mem_map(uc, 0x1000, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_map(uc, 0x2000, 0x1000, UC_PROT_ALL));
+    OK(uc_context_save(uc, c1));
+    // copy on write puts 0x2000 into a container
+    OK(uc_mem_write(uc, 0x2000, &tmp, sizeof(tmp)));
+    OK(uc_mem_unmap(uc, 0x1000, 0x1000));
+    OK(uc_mem_unmap(uc, 0x2000, 0x1000));
+
+    OK(uc_context_restore(uc, c0));
+    OK(uc_mem_regions(uc, &regions, &count));
+    TEST_CHECK(count == 0);
+    OK(uc_free(regions));
+    uc_assert_err(UC_ERR_READ_UNMAPPED,
+                  uc_mem_read(uc, 0x1000, &tmp, sizeof(tmp)));
+    uc_assert_err(UC_ERR_READ_UNMAPPED,
+                  uc_mem_read(uc, 0x2000, &tmp, sizeof(tmp)));
+
+    OK(uc_context_free(c0));
+    OK(uc_context_free(c1));
+    OK(uc_close(uc));
+}
+
 static void parts_increment(size_t idx, char parts[3])
 {
     if (idx && idx % 3 == 0) {
@@ -838,6 +906,10 @@ TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_snapshot_with_vtlb", test_snapshot_with_vtlb},
              {"test_context_snapshot", test_context_snapshot},
              {"test_snapshot_unmap", test_snapshot_unmap},
+             {"test_snapshot_unmap_nested_restore",
+              test_snapshot_unmap_nested_restore},
+             {"test_snapshot_unmap_mapped_after_snapshot",
+              test_snapshot_unmap_mapped_after_snapshot},
              {"test_mem_read_and_write_large_memory_block",
               test_mem_read_and_write_large_memory_block},
              {"test_virtual_to_physical", test_virtual_to_physical},
