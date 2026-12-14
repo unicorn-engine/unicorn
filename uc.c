@@ -2164,11 +2164,12 @@ uc_err uc_hook_set_user_data(uc_engine *uc, uc_hook hh, void *user_data)
 // 2 arguments are enough for most opcodes. Load/Store needs 3 arguments but we
 // have memory hooks already. We may exceed the maximum arguments of a tcg
 // helper but that's easy to extend.
-void helper_uc_traceopcode(struct hook *hook, uint64_t arg1, uint64_t arg2,
+void helper_uc_traceopcode(void *opaque, uint64_t arg1, uint64_t arg2,
                            uint32_t size, void *handle, uint64_t address);
-void helper_uc_traceopcode(struct hook *hook, uint64_t arg1, uint64_t arg2,
+void helper_uc_traceopcode(void *opaque, uint64_t arg1, uint64_t arg2,
                            uint32_t size, void *handle, uint64_t address)
 {
+    struct hook *hook = opaque;
     struct uc_struct *uc = handle;
 
     if (unlikely(uc->stop_request)) {
@@ -2194,10 +2195,10 @@ void helper_uc_traceopcode(struct hook *hook, uint64_t arg1, uint64_t arg2,
     }
 }
 
-void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
-                         int64_t address);
-void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
-                         int64_t address)
+void helper_uc_tracecode(uint32_t size, uint32_t index, void *handle,
+                         uint64_t address);
+void helper_uc_tracecode(uint32_t size, uint32_t index, void *handle,
+                         uint64_t address)
 {
     struct uc_struct *uc = handle;
     struct list_item *cur;
