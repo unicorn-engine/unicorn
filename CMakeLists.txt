@@ -156,8 +156,8 @@ if(MSVC)
 
     # handle msvcrt setting being passed in CMAKE_C_FLAGS
     if(CMAKE_C_FLAGS MATCHES "[/-]M[TD]d?")
-        # ensure CMAKE_MSVC_RUNTIME_LIBRARY is not already defined
-        if(DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+        # ensure CMAKE_MSVC_RUNTIME_LIBRARY is not already set to a non-empty value
+        if(DEFINED CMAKE_MSVC_RUNTIME_LIBRARY AND NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "")
             message(FATAL_ERROR "please set the runtime library via either CMAKE_C_FLAGS or CMAKE_MSVC_RUNTIME_LIBRARY, not both")
         endif()
 
