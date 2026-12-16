@@ -222,6 +222,55 @@ static void test_mips_simple_coredump_2137(void)
     OK(uc_close(uc));
 }
 
+static void run_micromips_swm_case(uc_mode endian, const uint8_t *code,
+                                   size_t code_size)
+{
+    uc_engine *uc;
+    const uint64_t stack_addr = 0x20000;
+    uint32_t sp = (uint32_t)stack_addr;
+    uint32_t s0 = 0x11223344;
+    uint32_t ra = 0x55667788;
+    uint32_t stored[2] = {0, 0};
+    uint32_t expect_s0 =
+        (endian == UC_MODE_BIG_ENDIAN) ? BEINT32(s0) : LEINT32(s0);
+    uint32_t expect_ra =
+        (endian == UC_MODE_BIG_ENDIAN) ? BEINT32(ra) : LEINT32(ra);
+
+    OK(uc_open(UC_ARCH_MIPS, UC_MODE_MIPS32 | endian, &uc));
+    OK(uc_ctl_set_cpu_model(uc, UC_CPU_MIPS32_M14KC));
+    OK(uc_mem_map(uc, code_start, code_len, UC_PROT_ALL));
+    OK(uc_mem_map(uc, stack_addr, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, code_start, code, code_size));
+
+    OK(uc_reg_write(uc, UC_MIPS_REG_SP, &sp));
+    OK(uc_reg_write(uc, UC_MIPS_REG_S0, &s0));
+    OK(uc_reg_write(uc, UC_MIPS_REG_RA, &ra));
+
+    // Odd start address selects microMIPS ISA mode.
+    OK(uc_emu_start(uc, code_start | 1, code_start + code_size, 0, 0));
+
+    OK(uc_mem_read(uc, stack_addr, stored, sizeof(stored)));
+    TEST_CHECK(stored[0] == expect_s0);
+    TEST_CHECK(stored[1] == expect_ra);
+
+    OK(uc_close(uc));
+}
+
+static void test_mips_micromips_swm(void)
+{
+    // swm16 $s0, $ra, 0($sp) -> halfword 0x4540
+    const uint8_t swm16_be[] = {0x45, 0x40};
+    const uint8_t swm16_le[] = {0x40, 0x45};
+    // swm32 $s0, $ra, 0($sp) -> halfwords 0x223d, 0xd000
+    const uint8_t swm32_be[] = {0x22, 0x3d, 0xd0, 0x00};
+    const uint8_t swm32_le[] = {0x3d, 0x22, 0x00, 0xd0};
+
+    run_micromips_swm_case(UC_MODE_BIG_ENDIAN, swm16_be, sizeof(swm16_be));
+    run_micromips_swm_case(UC_MODE_BIG_ENDIAN, swm32_be, sizeof(swm32_be));
+    run_micromips_swm_case(UC_MODE_LITTLE_ENDIAN, swm16_le, sizeof(swm16_le));
+    run_micromips_swm_case(UC_MODE_LITTLE_ENDIAN, swm32_le, sizeof(swm32_le));
+}
+
 TEST_LIST = {
     {"test_mips_stop_at_branch", test_mips_stop_at_branch},
     {"test_mips_stop_at_delay_slot", test_mips_stop_at_delay_slot},
@@ -232,6 +281,7 @@ TEST_LIST = {
     {"test_mips_mips_fpr", test_mips_mips_fpr},
     {"test_mips_stop_delay_slot_from_qiling",
      test_mips_stop_delay_slot_from_qiling},
-     {"test_mips_simple_coredump_2134", test_mips_simple_coredump_2134},
-     {"test_mips_simple_coredump_2137", test_mips_simple_coredump_2137},
+    {"test_mips_simple_coredump_2134", test_mips_simple_coredump_2134},
+    {"test_mips_simple_coredump_2137", test_mips_simple_coredump_2137},
+    {"test_mips_micromips_swm", test_mips_micromips_swm},
     {NULL, NULL}};
