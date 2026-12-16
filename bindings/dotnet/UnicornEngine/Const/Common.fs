@@ -79,6 +79,9 @@ module Common =
     let UC_ERR_RESOURCE = 20
     let UC_ERR_EXCEPTION = 21
     let UC_ERR_OVERFLOW = 22
+    let UC_ERR_MMU_READ = 23
+    let UC_ERR_MMU_WRITE = 24
+    let UC_ERR_MMU_FETCH = 25
 
     let UC_PROT_NONE = 0
     let UC_PROT_READ = 1
@@ -152,6 +155,11 @@ module Common =
     let UC_CTL_TLB_TYPE = 12
     let UC_CTL_TCG_BUFFER_SIZE = 13
     let UC_CTL_CONTEXT_MODE = 14
+    let UC_CTL_PAUTH_SIGN = 15
+    let UC_CTL_PAUTH_STRIP = 16
+    let UC_CTL_PAUTH_AUTH = 17
+    let UC_CTL_INVALID_ADDR = 18
+    let UC_CTL_UC_PREALLOC = 19
     let UC_CTL_CONTEXT_CPU = 1
     let UC_CTL_CONTEXT_MEMORY = 2
 

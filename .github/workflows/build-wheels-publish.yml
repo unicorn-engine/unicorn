@@ -54,7 +54,7 @@ jobs:
           - { os: ubuntu-24.04-arm, arch: aarch64, cibw_build: 'cp*-manylinux*', cibw_skip: 'cp36*' }
           # aarch64 - musllinux
           - { os: ubuntu-24.04-arm, arch: aarch64, cibw_build: 'cp*-musllinux*', cibw_skip: 'cp36*' }
-          - { os: macos-13, arch: x86_64, cibw_build: 'cp*', cibw_skip: 'cp36*' }
+          - { os: macos-14, arch: x86_64, cibw_build: 'cp*', cibw_skip: 'cp36*' }
           - { os: macos-14, arch: arm64, cibw_build: 'cp*', cibw_skip: 'cp36* cp37*' }
           - { os: windows-2022, arch: AMD64, cibw_build: 'cp*', cibw_skip: 'cp36*' }
           - { os: windows-2022, arch: x86, cibw_build: 'cp*', cibw_skip: 'cp36*' }
@@ -134,18 +134,22 @@ jobs:
           python3 -m pip install -U pip wheel
           python3 -m wheel tags --python-tag='py2' --abi-tag=none wheelhouse/*cp37*.whl
 
-      - uses: LizardByte/actions/actions/setup_python@v2025.715.25226
+      - uses: LizardByte/actions/actions/setup_python@master
         if: (runner.os == 'Linux' && (matrix.arch == 'x86_64' || matrix.arch == 'aarch64') && matrix.cibw_build == 'cp*-manylinux*') || (runner.os == 'macOS' && matrix.arch == 'arm64') || (runner.os == 'Windows' && matrix.arch == 'AMD64')
         with:
           python-version: 2.7
+          # 2.7 is in pyenv's bundled version list; refreshing the list hits
+          # third-party rate limits (e.g. the GitHub API for graalpy)
+          update-pyenv: false
 
       # we install and test python2.7 wheels only on native arch
       - name: 'Python 2.7 tests - Windows'
         if: runner.os == 'Windows' && matrix.arch == 'AMD64'
         shell: bash
         run: |
-          C:/Python27/python.exe -m pip install capstone==4.0.2 wheelhouse/*py2*.whl
-          C:/Python27/python.exe -m unittest discover tests/regress "*.py"
+          pyenv local 2.7
+          python.exe -m pip install capstone==4.0.2 wheelhouse/*py2*.whl
+          python.exe -m unittest discover tests/regress "*.py"
 
       # NOTE: no python2.7 support for macos-13: https://github.com/LizardByte/setup-python-action/issues/2
       - name: 'Python 2.7 tests - Non-Windows'
