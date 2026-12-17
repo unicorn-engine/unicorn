@@ -396,7 +396,13 @@ else()
         ${EXTRA_CFLAGS}
         ${TARGET_LIST}
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        RESULT_VARIABLE QEMU_CONFIGURE_RESULT
     )
+    # Without this, a failed configure leaves config-host.mak incomplete and
+    # the build fails later with errors that don't name the cause.
+    if(NOT QEMU_CONFIGURE_RESULT EQUAL 0)
+        message(FATAL_ERROR "qemu/configure failed (${QEMU_CONFIGURE_RESULT}); see the ERROR line above")
+    endif()
     execute_process(COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/qemu/scripts/create_config
         INPUT_FILE ${CMAKE_BINARY_DIR}/config-host.mak
         OUTPUT_FILE ${CMAKE_BINARY_DIR}/config-host.h
