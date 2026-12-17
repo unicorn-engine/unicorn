@@ -958,9 +958,16 @@ void flatview_add_to_dispatch(struct uc_struct *uc, FlatView *fv, MemoryRegionSe
 static ram_addr_t find_ram_offset_last(struct uc_struct *uc, ram_addr_t size)
 {
     ram_addr_t result = 0;
-    RAMBlock *block = uc->ram_list.last_block;
+    RAMBlock *block;
 
-    result = block->offset + block->max_length;
+    /* ram_list.last_block is the tail of a list sorted by size, not the block
+     * with the highest offset: a block larger than an earlier one is inserted
+     * before it. Use the highest end of all blocks, so the new block cannot
+     * overlap one that is still mapped.
+     */
+    RAMBLOCK_FOREACH(block) {
+        result = MAX(result, block->offset + block->max_length);
+    }
 
     if (result + size > RAM_ADDR_MAX) {
         abort();

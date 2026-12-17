@@ -823,6 +823,54 @@ static void test_mem_protect_add_exec_mem_write(void)
     OK(uc_close(uc));
 }
 
+static void test_mem_map_after_larger_region_edge_gen(uc_engine *uc,
+                                                      uc_tb *cur_tb,
+                                                      uc_tb *prev_tb,
+                                                      void *user_data)
+{
+    if (cur_tb->pc == 0x30000000) {
+        (*(int *)user_data)++;
+    }
+}
+
+/*
+ * A region mapped after a larger region must get RAM of its own. Here the 4 KB
+ * region used to get the 16 MB region's ram_addr range, so removing the cache
+ * of the 16 MB region also dropped the code translated in the 4 KB region.
+ */
+static void test_mem_map_after_larger_region(void)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    int translated = 0;
+    uint32_t esp = 0x10080000;
+    char code[] = "\x90\xeb\x0d"; // 0x30000000: nop; jmp 0x30000010
+    char next[] = "\x90\xeb\x0d"; // 0x30000010: nop; jmp 0x30000020
+    char end[] = "\xf4";          // 0x30000020: hlt (where the run ends)
+
+    OK(uc_open(UC_ARCH_X86, UC_MODE_32, &uc));
+    OK(uc_mem_map(uc, 0x10000000, 0x100000, UC_PROT_ALL));  // 1 MB
+    OK(uc_mem_map(uc, 0x20000000, 0x1000000, UC_PROT_ALL)); // 16 MB
+    OK(uc_mem_map(uc, 0x30000000, 0x1000, UC_PROT_ALL));    // 4 KB
+    OK(uc_mem_write(uc, 0x30000000, code, sizeof(code) - 1));
+    OK(uc_mem_write(uc, 0x30000010, next, sizeof(next) - 1));
+    OK(uc_mem_write(uc, 0x30000020, end, sizeof(end) - 1));
+    OK(uc_reg_write(uc, UC_X86_REG_ESP, &esp));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_EDGE_GENERATED,
+                   test_mem_map_after_larger_region_edge_gen, &translated, 1,
+                   0));
+
+    OK(uc_emu_start(uc, 0x30000000, 0x30000020, 0, 0));
+    OK(uc_ctl_remove_cache(uc, 0x20000000, 0x20000004));
+    OK(uc_emu_start(uc, 0x30000000, 0x30000020, 0, 0));
+
+    // The edge hook doesn't report the first block of the first run, so any
+    // translation of 0x30000000 means the block was dropped and made again.
+    TEST_CHECK(translated == 0);
+
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_map_wrapping", test_map_wrapping},
              {"test_mem_protect", test_mem_protect},
@@ -850,4 +898,6 @@ TEST_LIST = {{"test_map_correct", test_map_correct},
               test_mem_protect_add_exec_fetch_prot},
              {"test_mem_protect_add_exec_mem_write",
               test_mem_protect_add_exec_mem_write},
+             {"test_mem_map_after_larger_region",
+              test_mem_map_after_larger_region},
              {NULL, NULL}};
