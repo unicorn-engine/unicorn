@@ -2891,6 +2891,175 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+#define X86_DB_EXCEPTION 1
+#define X86_BP_EXCEPTION 3
+#define X86_EFLAGS_TF 0x100
+
+static uint32_t tf_intr[8];
+static uint32_t tf_intr_count;
+static uint32_t tf_intr_eflags[8];
+static bool tf_intr_reset_tf;
+
+static void test_x86_tf_intr_cb(uc_engine *uc, uint32_t intno, void *user_data)
+{
+    uint32_t eflags = 0;
+
+    OK(uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags));
+    if (tf_intr_count < 8) {
+        tf_intr[tf_intr_count] = intno;
+        tf_intr_eflags[tf_intr_count] = eflags;
+    }
+    tf_intr_count++;
+    if (tf_intr_reset_tf && intno == X86_DB_EXCEPTION) {
+        // A handler that wants to keep single-stepping sets TF again.
+        eflags |= X86_EFLAGS_TF;
+        OK(uc_reg_write(uc, UC_X86_REG_EFLAGS, &eflags));
+    }
+}
+
+// Issue #1778: the processor clears EFLAGS.TF before entering the #DB
+// handler (Intel SDM Vol. 3, 17.3.1.4). Check it in 32-bit and 64-bit
+// mode, with and without a UC_HOOK_INTR callback.
+static void test_x86_eflags_tf_cleared_on_db_mode(uc_mode mode)
+{
+    // nop; nop; nop; nop
+    static const uint8_t nops[] = {0x90, 0x90, 0x90, 0x90};
+    // nop; int3; nop
+    static const uint8_t nop_int3[] = {0x90, 0xcc, 0x90};
+    const char *mode_name = (mode == UC_MODE_64) ? "x86-64" : "x86-32";
+    int pc_reg = (mode == UC_MODE_64) ? UC_X86_REG_RIP : UC_X86_REG_EIP;
+    size_t hook;
+
+    for (hook = 0; hook < 2; hook++) {
+        uc_engine *uc;
+        uc_hook h;
+        uint32_t eflags = 0x202 | X86_EFLAGS_TF;
+        uint64_t pc = 0;
+        uc_err err;
+
+        // Single-step one nop, no hook: emulation stops with
+        // UC_ERR_EXCEPTION, PC points after the nop, TF is clear.
+        uc_common_setup(&uc, UC_ARCH_X86, mode, (const char *)nops,
+                        sizeof(nops));
+        OK(uc_reg_write(uc, UC_X86_REG_EFLAGS, &eflags));
+        tf_intr_count = 0;
+        tf_intr_reset_tf = false;
+        if (hook) {
+            OK(uc_hook_add(uc, &h, UC_HOOK_INTR, test_x86_tf_intr_cb, NULL, 1,
+                           0));
+        }
+        err = uc_emu_start(uc, code_start, code_start + 1, 0, 0);
+        OK(uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags));
+        OK(uc_reg_read(uc, pc_reg, &pc));
+        if (!hook) {
+            uc_assert_err(UC_ERR_EXCEPTION, err);
+        } else {
+            uc_assert_err(UC_ERR_OK, err);
+            TEST_CHECK(tf_intr_count == 1 && tf_intr[0] == X86_DB_EXCEPTION);
+            TEST_MSG("%s: expected one #DB, got %u interrupts, first %u",
+                     mode_name, tf_intr_count, tf_intr[0]);
+            TEST_CHECK((tf_intr_eflags[0] & X86_EFLAGS_TF) == 0);
+            TEST_MSG("%s: EFLAGS=0x%x inside the #DB hook, TF still set",
+                     mode_name, tf_intr_eflags[0]);
+        }
+        TEST_CHECK((eflags & X86_EFLAGS_TF) == 0);
+        TEST_MSG("%s (hook=%zu): EFLAGS=0x%x after #DB, TF still set",
+                 mode_name, hook, eflags);
+        TEST_CHECK(eflags == 0x202);
+        TEST_MSG("%s: EFLAGS=0x%x, expected 0x202", mode_name, eflags);
+        TEST_CHECK(pc == code_start + 1);
+        OK(uc_close(uc));
+
+        // Single-step four nops with the hook, hook does not set TF again:
+        // exactly one #DB, then execution continues without single-stepping.
+        if (hook) {
+            uc_common_setup(&uc, UC_ARCH_X86, mode, (const char *)nops,
+                            sizeof(nops));
+            eflags = 0x202 | X86_EFLAGS_TF;
+            OK(uc_reg_write(uc, UC_X86_REG_EFLAGS, &eflags));
+            tf_intr_count = 0;
+            tf_intr_reset_tf = false;
+            OK(uc_hook_add(uc, &h, UC_HOOK_INTR, test_x86_tf_intr_cb, NULL, 1,
+                           0));
+            uc_assert_err(UC_ERR_OK, uc_emu_start(uc, code_start,
+                                                 code_start + sizeof(nops), 0,
+                                                 0));
+            OK(uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags));
+            OK(uc_reg_read(uc, pc_reg, &pc));
+            TEST_CHECK(tf_intr_count == 1 && tf_intr[0] == X86_DB_EXCEPTION);
+            TEST_MSG("%s: expected one #DB over four nops, got %u", mode_name,
+                     tf_intr_count);
+            TEST_CHECK((eflags & X86_EFLAGS_TF) == 0);
+            TEST_CHECK(pc == code_start + sizeof(nops));
+            OK(uc_close(uc));
+
+            // Same, but the hook sets TF again after each #DB: one #DB per
+            // instruction, and TF is clear on entry to each hook.
+            uc_common_setup(&uc, UC_ARCH_X86, mode, (const char *)nops,
+                            sizeof(nops));
+            eflags = 0x202 | X86_EFLAGS_TF;
+            OK(uc_reg_write(uc, UC_X86_REG_EFLAGS, &eflags));
+            tf_intr_count = 0;
+            tf_intr_reset_tf = true;
+            OK(uc_hook_add(uc, &h, UC_HOOK_INTR, test_x86_tf_intr_cb, NULL, 1,
+                           0));
+            uc_assert_err(UC_ERR_OK, uc_emu_start(uc, code_start,
+                                                 code_start + sizeof(nops), 0,
+                                                 0));
+            TEST_CHECK(tf_intr_count == sizeof(nops));
+            TEST_MSG("%s: expected %zu #DB, got %u", mode_name, sizeof(nops),
+                     tf_intr_count);
+            for (size_t i = 0; i < tf_intr_count && i < 8; i++) {
+                TEST_CHECK(tf_intr[i] == X86_DB_EXCEPTION);
+                TEST_CHECK((tf_intr_eflags[i] & X86_EFLAGS_TF) == 0);
+                TEST_MSG("%s: #DB hook %zu sees EFLAGS=0x%x, TF still set",
+                         mode_name, i, tf_intr_eflags[i]);
+            }
+            OK(uc_close(uc));
+            tf_intr_reset_tf = false;
+        }
+
+        // Single-step trap followed by int3: #DB first, then #BP.
+        if (hook) {
+            uc_common_setup(&uc, UC_ARCH_X86, mode, (const char *)nop_int3,
+                            sizeof(nop_int3));
+            eflags = 0x202 | X86_EFLAGS_TF;
+            OK(uc_reg_write(uc, UC_X86_REG_EFLAGS, &eflags));
+            tf_intr_count = 0;
+            OK(uc_hook_add(uc, &h, UC_HOOK_INTR, test_x86_tf_intr_cb, NULL, 1,
+                           0));
+            uc_assert_err(UC_ERR_OK, uc_emu_start(uc, code_start,
+                                                 code_start + sizeof(nop_int3),
+                                                 0, 0));
+            TEST_CHECK(tf_intr_count == 2 && tf_intr[0] == X86_DB_EXCEPTION &&
+                       tf_intr[1] == X86_BP_EXCEPTION);
+            TEST_MSG("%s: expected #DB then #BP, got %u interrupts", mode_name,
+                     tf_intr_count);
+            OK(uc_close(uc));
+        }
+    }
+
+    // Without TF nothing changes.
+    {
+        uc_engine *uc;
+        uint32_t eflags = 0x202;
+        uc_common_setup(&uc, UC_ARCH_X86, mode, (const char *)nops,
+                        sizeof(nops));
+        OK(uc_reg_write(uc, UC_X86_REG_EFLAGS, &eflags));
+        uc_assert_err(UC_ERR_OK, uc_emu_start(uc, code_start,
+                                             code_start + sizeof(nops), 0, 0));
+        OK(uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags));
+        TEST_CHECK(eflags == 0x202);
+        OK(uc_close(uc));
+    }
+}
+
+static void test_x86_eflags_tf_cleared_on_db(void)
+{
+    test_x86_eflags_tf_cleared_on_db_mode(UC_MODE_64);
+    test_x86_eflags_tf_cleared_on_db_mode(UC_MODE_32);
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +3147,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_eflags_tf_cleared_on_db", test_x86_eflags_tf_cleared_on_db},
     {NULL, NULL}};
