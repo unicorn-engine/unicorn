@@ -384,6 +384,14 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
             // point EIP to the next instruction after INT
             env->eip = env->exception_next_eip;
         }
+        // Unicorn does not deliver exceptions through the IDT, so the
+        // EFLAGS updates that QEMU performs in do_interrupt_protected/64/real
+        // never happen. Do the #DB part here: the processor clears TF before
+        // entering the debug exception handler (Intel SDM Vol. 3, 17.3.1.4).
+        // The TB flags take TF from env->eflags, so later translations see it.
+        if (cpu->exception_index == EXCP01_DB) {
+            env->eflags &= ~TF_MASK;
+        }
 #endif
 #if defined(TARGET_MIPS) || defined(TARGET_MIPS64)
         // Unicorn: Imported from https://github.com/unicorn-engine/unicorn/pull/1098
