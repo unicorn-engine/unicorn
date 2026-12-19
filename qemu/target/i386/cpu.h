@@ -1861,6 +1861,9 @@ void host_cpuid(uint32_t function, uint32_t count,
 void host_vendor_fms(char *vendor, int *family, int *model, int *stepping);
 
 /* helper.c */
+void QEMU_NORETURN x86_cpu_do_unaligned_access(CPUState *cs, vaddr vaddr,
+                                              MMUAccessType access_type,
+                                              int mmu_idx, uintptr_t retaddr);
 bool x86_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
                       MMUAccessType access_type, int mmu_idx,
                       bool probe, uintptr_t retaddr);
