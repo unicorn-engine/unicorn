@@ -2891,6 +2891,151 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+#define X86_GP_EXCEPTION 13
+#define X86_DF_EXCEPTION 8
+
+typedef struct sse_align_case {
+    const char *name;
+    const uint8_t *code;
+    size_t size;
+    bool aligned_required;
+} sse_align_case;
+
+static uint32_t sse_align_intr[4];
+static uint32_t sse_align_intr_count;
+
+static void test_x86_sse_alignment_intr_cb(uc_engine *uc, uint32_t intno,
+                                           void *user_data)
+{
+    if (sse_align_intr_count < 4) {
+        sse_align_intr[sse_align_intr_count] = intno;
+    }
+    sse_align_intr_count++;
+}
+
+// Issue #1783: legacy SSE instructions with a 128-bit memory operand that
+// requires 16-byte alignment must raise #GP(0) on an unaligned address.
+// Addresses are data_page + 0x100 (aligned), + 0x108 (8-byte aligned only)
+// and + 0x102 (unaligned).
+static void test_x86_sse_alignment_mode(uc_mode mode)
+{
+    static const uint8_t movaps_load[] = {0x0f, 0x28, 0x00};  // movaps xmm0, [rAX]
+    static const uint8_t movaps_store[] = {0x0f, 0x29, 0x00}; // movaps [rAX], xmm0
+    static const uint8_t movapd_load[] = {0x66, 0x0f, 0x28, 0x00};
+    static const uint8_t movapd_store[] = {0x66, 0x0f, 0x29, 0x00};
+    static const uint8_t movdqa_load[] = {0x66, 0x0f, 0x6f, 0x00};
+    static const uint8_t movdqa_store[] = {0x66, 0x0f, 0x7f, 0x00};
+    static const uint8_t movntps[] = {0x0f, 0x2b, 0x00};      // movntps [rAX], xmm0
+    static const uint8_t movntpd[] = {0x66, 0x0f, 0x2b, 0x00};
+    static const uint8_t movntdq[] = {0x66, 0x0f, 0xe7, 0x00};
+    static const uint8_t addps[] = {0x0f, 0x58, 0x00};        // addps xmm0, [rAX]
+    static const uint8_t pand[] = {0x66, 0x0f, 0xdb, 0x00};   // pand xmm0, [rAX]
+    static const uint8_t movups_load[] = {0x0f, 0x10, 0x00};
+    static const uint8_t movups_store[] = {0x0f, 0x11, 0x00};
+    static const uint8_t movupd_load[] = {0x66, 0x0f, 0x10, 0x00};
+    static const uint8_t movdqu_load[] = {0xf3, 0x0f, 0x6f, 0x00};
+    static const uint8_t movdqu_store[] = {0xf3, 0x0f, 0x7f, 0x00};
+    static const uint8_t lddqu[] = {0xf2, 0x0f, 0xf0, 0x00};
+    static const sse_align_case cases[] = {
+        {"movaps load", movaps_load, sizeof(movaps_load), true},
+        {"movaps store", movaps_store, sizeof(movaps_store), true},
+        {"movapd load", movapd_load, sizeof(movapd_load), true},
+        {"movapd store", movapd_store, sizeof(movapd_store), true},
+        {"movdqa load", movdqa_load, sizeof(movdqa_load), true},
+        {"movdqa store", movdqa_store, sizeof(movdqa_store), true},
+        {"movntps store", movntps, sizeof(movntps), true},
+        {"movntpd store", movntpd, sizeof(movntpd), true},
+        {"movntdq store", movntdq, sizeof(movntdq), true},
+        {"addps load", addps, sizeof(addps), true},
+        {"pand load", pand, sizeof(pand), true},
+        {"movups load", movups_load, sizeof(movups_load), false},
+        {"movups store", movups_store, sizeof(movups_store), false},
+        {"movupd load", movupd_load, sizeof(movupd_load), false},
+        {"movdqu load", movdqu_load, sizeof(movdqu_load), false},
+        {"movdqu store", movdqu_store, sizeof(movdqu_store), false},
+        {"lddqu load", lddqu, sizeof(lddqu), false},
+    };
+    static const uint64_t offsets[] = {0x100, 0x108, 0x102};
+    const uint64_t data_page = code_start + code_len;
+    const char *mode_name = (mode == UC_MODE_64) ? "x86-64" : "x86-32";
+    int pc_reg = (mode == UC_MODE_64) ? UC_X86_REG_RIP : UC_X86_REG_EIP;
+    int base_reg = (mode == UC_MODE_64) ? UC_X86_REG_RAX : UC_X86_REG_EAX;
+    size_t i, j, hook;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const sse_align_case *c = &cases[i];
+        for (j = 0; j < sizeof(offsets) / sizeof(offsets[0]); j++) {
+            for (hook = 0; hook < 2; hook++) {
+                uc_engine *uc;
+                uc_hook intr_hook;
+                uint64_t addr = data_page + offsets[j];
+                uint64_t base = addr;
+                bool fault = c->aligned_required && (addr & 0xf) != 0;
+                uc_err err;
+                uint64_t pc = 0;
+
+                uc_common_setup(&uc, UC_ARCH_X86, mode, (const char *)c->code,
+                                c->size);
+                OK(uc_mem_map(uc, data_page, 0x1000, UC_PROT_ALL));
+                OK(uc_reg_write(uc, base_reg, &base));
+                sse_align_intr_count = 0;
+                memset(sse_align_intr, 0, sizeof(sse_align_intr));
+                if (hook) {
+                    OK(uc_hook_add(uc, &intr_hook, UC_HOOK_INTR,
+                                   test_x86_sse_alignment_intr_cb, NULL, 1, 0));
+                }
+
+                err = uc_emu_start(uc, code_start, code_start + c->size, 0, 0);
+                OK(uc_reg_read(uc, pc_reg, &pc));
+
+                if (!fault) {
+                    uc_assert_err(UC_ERR_OK, err);
+                    TEST_CHECK(sse_align_intr_count == 0);
+                    TEST_MSG("%s (%s, addr=0x%" PRIx64
+                             "): unexpected interrupt %u",
+                             c->name, mode_name, addr, sse_align_intr[0]);
+                } else if (!hook) {
+                    // No UC_HOOK_INTR: the #GP stops emulation.
+                    uc_assert_err(UC_ERR_EXCEPTION, err);
+                    TEST_CHECK(pc == code_start);
+                    TEST_MSG("%s (%s, addr=0x%" PRIx64
+                             "): PC=0x%" PRIx64 ", expected the faulting "
+                             "instruction 0x%" PRIx64,
+                             c->name, mode_name, addr, pc,
+                             (uint64_t)code_start);
+                } else {
+                    // With UC_HOOK_INTR the #GP is reported as vector 13.
+                    // Unicorn does not deliver it through an IDT, so the
+                    // instruction is re-executed and the repeated #GP is
+                    // reported as a double fault (#DF, vector 8), as for
+                    // other contributory exceptions such as #DE.
+                    TEST_CHECK(sse_align_intr_count >= 1 &&
+                               sse_align_intr[0] == X86_GP_EXCEPTION);
+                    TEST_MSG("%s (%s, addr=0x%" PRIx64
+                             "): first interrupt %u (count %u), expected #GP "
+                             "(%u)",
+                             c->name, mode_name, addr, sse_align_intr[0],
+                             sse_align_intr_count, X86_GP_EXCEPTION);
+                    if (sse_align_intr_count > 1) {
+                        TEST_CHECK(sse_align_intr[1] == X86_DF_EXCEPTION);
+                        TEST_MSG("%s: second interrupt %u, expected #DF (%u)",
+                                 c->name, sse_align_intr[1],
+                                 X86_DF_EXCEPTION);
+                    }
+                }
+
+                OK(uc_close(uc));
+            }
+        }
+    }
+}
+
+static void test_x86_sse_alignment(void)
+{
+    test_x86_sse_alignment_mode(UC_MODE_64);
+    test_x86_sse_alignment_mode(UC_MODE_32);
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +3123,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_sse_alignment", test_x86_sse_alignment},
     {NULL, NULL}};

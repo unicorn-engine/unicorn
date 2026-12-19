@@ -689,3 +689,18 @@ bool x86_cpu_tlb_fill(CPUState *cs, vaddr addr, int size,
     }
     return true;
 }
+
+void QEMU_NORETURN x86_cpu_do_unaligned_access(CPUState *cs, vaddr vaddr,
+                                              MMUAccessType access_type,
+                                              int mmu_idx, uintptr_t retaddr)
+{
+    X86CPU *cpu = X86_CPU(cs);
+
+    /*
+     * Unaligned accesses are currently only triggered by SSE
+     * instructions that impose alignment requirements on memory
+     * operands. These instructions raise #GP(0) upon accessing an
+     * unaligned address.
+     */
+    raise_exception_ra(&cpu->env, EXCP0D_GPF, retaddr);
+}
