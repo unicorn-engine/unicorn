@@ -484,7 +484,7 @@ static bool patch_reloc(tcg_insn_unit *code_ptr, int type,
         } else {
             intptr_t jal_diff = value - (uintptr_t)(code_ptr + 1);
 
-            if (jal_diff != sextreg(jal_diff, 1, 20) << 1) {
+            if ((jal_diff & 1) || jal_diff != sextreg(jal_diff, 0, 21)) {
                 return false;
             }
 
