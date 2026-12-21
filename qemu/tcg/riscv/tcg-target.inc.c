@@ -482,6 +482,12 @@ static bool patch_reloc(tcg_insn_unit *code_ptr, int type,
         if (short_jmp) {
             return reloc_sbimm12(code_ptr, (tcg_insn_unit *)value);
         } else {
+            intptr_t jal_diff = value - (uintptr_t)(code_ptr + 1);
+
+            if ((jal_diff & 1) || jal_diff != sextreg(jal_diff, 0, 21)) {
+                return false;
+            }
+
             /* Invert the condition */
             insn = insn ^ (1 << 12);
             /* Clear the offset */
@@ -493,8 +499,7 @@ static bool patch_reloc(tcg_insn_unit *code_ptr, int type,
             code_ptr[0] = insn;
 
             /* Overwrite the NOP with jal x0,value */
-            diff = value - (uintptr_t)(code_ptr + 1);
-            insn = encode_uj(OPC_JAL, TCG_REG_ZERO, diff);
+            insn = encode_uj(OPC_JAL, TCG_REG_ZERO, jal_diff);
             code_ptr[1] = insn;
 
             return true;
