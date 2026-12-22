@@ -519,6 +519,53 @@ static void test_riscv64_fclass_s_nanboxing(void)
     OK(uc_close(uc));
 }
 
+// fmin/fmax f3/f4, f1, f2 with one signaling NaN operand, in either position.
+static void check_fmin_fmax_snan(const char *code, uint64_t snan,
+                                 uint64_t other, uint64_t expected)
+{
+    uc_engine *uc;
+    uint64_t mstatus = 0x6000; // FS = Dirty
+    uint64_t f3, f4, fflags;
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        uc_common_setup(&uc, UC_ARCH_RISCV, UC_MODE_RISCV64, code, 8);
+        OK(uc_reg_write(uc, UC_RISCV_REG_MSTATUS, &mstatus));
+        OK(uc_reg_write(uc, UC_RISCV_REG_F1, i ? &other : &snan));
+        OK(uc_reg_write(uc, UC_RISCV_REG_F2, i ? &snan : &other));
+
+        OK(uc_emu_start(uc, code_start, code_start + 8, 0, 0));
+
+        OK(uc_reg_read(uc, UC_RISCV_REG_F3, &f3));
+        OK(uc_reg_read(uc, UC_RISCV_REG_F4, &f4));
+        OK(uc_reg_read(uc, UC_RISCV_REG_FFLAGS, &fflags));
+        TEST_CHECK(f3 == expected);
+        TEST_CHECK(f4 == expected);
+        TEST_CHECK(fflags == 0x10); // NV
+        OK(uc_close(uc));
+    }
+}
+
+static void test_riscv64_fmin_fmax_snan(void)
+{
+    // fmin.s f3, f1, f2; fmax.s f4, f1, f2
+    const char code_s[] = "\xd3\x81\x20\x28\x53\x92\x20\x28";
+    // fmin.d f3, f1, f2; fmax.d f4, f1, f2
+    const char code_d[] = "\xd3\x81\x20\x2a\x53\x92\x20\x2a";
+    const uint64_t snan_s = 0xffffffff7f800001ULL;
+    const uint64_t one_s = 0xffffffff3f800000ULL;
+    const uint64_t qnan_s = 0xffffffff7fc00000ULL;
+    const uint64_t snan_d = 0x7ff0000000000001ULL;
+    const uint64_t one_d = 0x3ff0000000000000ULL;
+    const uint64_t qnan_d = 0x7ff8000000000000ULL;
+
+    check_fmin_fmax_snan(code_s, snan_s, one_s, one_s);
+    check_fmin_fmax_snan(code_d, snan_d, one_d, one_d);
+    // With two NaNs, the result is the canonical NaN.
+    check_fmin_fmax_snan(code_s, snan_s, qnan_s, qnan_s);
+    check_fmin_fmax_snan(code_d, snan_d, qnan_d, qnan_d);
+}
+
 static void test_riscv64_fclass_s_produced_nanbox(void)
 {
     uc_engine *uc;
@@ -1011,6 +1058,7 @@ TEST_LIST = {
     {"test_riscv64_fclass_s_nanboxing", test_riscv64_fclass_s_nanboxing},
     {"test_riscv64_fclass_s_produced_nanbox",
      test_riscv64_fclass_s_produced_nanbox},
+    {"test_riscv64_fmin_fmax_snan", test_riscv64_fmin_fmax_snan},
     {"test_riscv64_fmv_w_x_nanbox", test_riscv64_fmv_w_x_nanbox},
     {"test_riscv64_ecall", test_riscv64_ecall},
     {"test_riscv32_mmio_map", test_riscv32_mmio_map},

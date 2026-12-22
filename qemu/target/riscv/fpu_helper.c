@@ -201,18 +201,43 @@ uint64_t helper_fdiv_s(CPURISCVState *env, uint64_t frs1, uint64_t frs2)
     return nanbox_s(float32_div(frs1, frs2, &env->fp_status));
 }
 
+/*
+ * Since version 2.2 of the F and D extensions, FMIN and FMAX return the other
+ * operand if one is a signaling NaN. minnum and maxnum do that for quiet NaNs
+ * only, so raise the invalid flag here and quieten the NaN.
+ */
+static float32 fminmax_operand_s(CPURISCVState *env, float32 f)
+{
+    if (float32_is_signaling_nan(f, &env->fp_status)) {
+        float_raise(float_flag_invalid, &env->fp_status);
+        return float32_silence_nan(f, &env->fp_status);
+    }
+
+    return f;
+}
+
+static float64 fminmax_operand_d(CPURISCVState *env, float64 f)
+{
+    if (float64_is_signaling_nan(f, &env->fp_status)) {
+        float_raise(float_flag_invalid, &env->fp_status);
+        return float64_silence_nan(f, &env->fp_status);
+    }
+
+    return f;
+}
+
 uint64_t helper_fmin_s(CPURISCVState *env, uint64_t frs1, uint64_t frs2)
 {
-    frs1 = check_nanbox_s(frs1);
-    frs2 = check_nanbox_s(frs2);
+    frs1 = fminmax_operand_s(env, check_nanbox_s(frs1));
+    frs2 = fminmax_operand_s(env, check_nanbox_s(frs2));
 
     return nanbox_s(float32_minnum(frs1, frs2, &env->fp_status));
 }
 
 uint64_t helper_fmax_s(CPURISCVState *env, uint64_t frs1, uint64_t frs2)
 {
-    frs1 = check_nanbox_s(frs1);
-    frs2 = check_nanbox_s(frs2);
+    frs1 = fminmax_operand_s(env, check_nanbox_s(frs1));
+    frs2 = fminmax_operand_s(env, check_nanbox_s(frs2));
 
     return nanbox_s(float32_maxnum(frs1, frs2, &env->fp_status));
 }
@@ -341,11 +366,17 @@ uint64_t helper_fdiv_d(CPURISCVState *env, uint64_t frs1, uint64_t frs2)
 
 uint64_t helper_fmin_d(CPURISCVState *env, uint64_t frs1, uint64_t frs2)
 {
+    frs1 = fminmax_operand_d(env, frs1);
+    frs2 = fminmax_operand_d(env, frs2);
+
     return float64_minnum(frs1, frs2, &env->fp_status);
 }
 
 uint64_t helper_fmax_d(CPURISCVState *env, uint64_t frs1, uint64_t frs2)
 {
+    frs1 = fminmax_operand_d(env, frs1);
+    frs2 = fminmax_operand_d(env, frs2);
+
     return float64_maxnum(frs1, frs2, &env->fp_status);
 }
 
