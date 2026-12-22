@@ -2891,6 +2891,67 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_x86_rol_zero_count(void)
+{
+    uc_engine *uc;
+    uint32_t eax, ecx;
+    uint64_t rax, rcx;
+
+    // 32-bit: shl ecx, 5; rol eax, cl (known-zero masked count)
+    char code_shl_rol[] = "\xc1\xe1\x05\xd3\xc0";
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_shl_rol,
+                    sizeof(code_shl_rol) - 1);
+    eax = 0x12345678;
+    ecx = 0xdeadbeef;
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &eax));
+    OK(uc_reg_write(uc, UC_X86_REG_ECX, &ecx));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_shl_rol) - 1, 0,
+                    0));
+    OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+    TEST_CHECK(eax == 0x12345678);
+    OK(uc_close(uc));
+
+    // 32-bit: shl ecx, 0x71; sar cl, cl; rol cl, cl
+    char code_obf[] = "\xc1\xe1\x71\xd2\xf9\xd2\xc1";
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_obf,
+                    sizeof(code_obf) - 1);
+    ecx = 0x12345678;
+    OK(uc_reg_write(uc, UC_X86_REG_ECX, &ecx));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_obf) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_ECX, &ecx));
+    TEST_CHECK((ecx & 0xff) == 0);
+    OK(uc_close(uc));
+
+    // 32-bit: mov ecx, 32; rol eax, cl; mov ecx, 4; rol eax, cl; mov ecx, 31; rol eax, cl
+    char code_counts[] = "\xb9\x20\x00\x00\x00\xd3\xc0"
+                         "\xb9\x04\x00\x00\x00\xd3\xc0"
+                         "\xb9\x1f\x00\x00\x00\xd3\xc0";
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code_counts,
+                    sizeof(code_counts) - 1);
+    eax = 0x12345678;
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &eax));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_counts) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+    // rotl(0x12345678, 0 + 4 + 31 = 3) == 0x91a2b3c0
+    TEST_CHECK(eax == 0x91a2b3c0);
+    OK(uc_close(uc));
+
+    // 64-bit mode with 32-bit rol eax, cl and 64-bit rol rax, cl
+    char code_64[] = "\x31\xc9\xd3\xc0"
+                     "\x48\xd3\xc0"
+                     "\xb9\x04\x00\x00\x00\x48\xd3\xc0";
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_64, code_64, sizeof(code_64) - 1);
+    rax = 0xdeadbeef12345678ULL;
+    rcx = 7;
+    OK(uc_reg_write(uc, UC_X86_REG_RAX, &rax));
+    OK(uc_reg_write(uc, UC_X86_REG_RCX, &rcx));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code_64) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_RAX, &rax));
+    // 32-bit rol zeroes upper 32 bits -> 0x0000000012345678, then 64-bit rol 4 -> 0x0000000123456780
+    TEST_CHECK(rax == 0x0000000123456780ULL);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +3039,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_rol_zero_count", test_x86_rol_zero_count},
     {NULL, NULL}};

@@ -1253,9 +1253,9 @@ static inline void tcg_out_extr(TCGContext *s, TCGType ext, TCGReg rd,
 static inline void tcg_out_shl(TCGContext *s, TCGType ext,
                                TCGReg rd, TCGReg rn, unsigned int m)
 {
-    int bits = ext ? 64 : 32;
-    int max = bits - 1;
-    tcg_out_ubfm(s, ext, rd, rn, bits - (m & max), max - (m & max));
+    unsigned int bits = ext ? 64 : 32;
+    unsigned int max = bits - 1;
+    tcg_out_ubfm(s, ext, rd, rn, (bits - m) & max, max - (m & max));
 }
 
 static inline void tcg_out_shr(TCGContext *s, TCGType ext,
@@ -1282,9 +1282,9 @@ static inline void tcg_out_rotr(TCGContext *s, TCGType ext,
 static inline void tcg_out_rotl(TCGContext *s, TCGType ext,
                                 TCGReg rd, TCGReg rn, unsigned int m)
 {
-    int bits = ext ? 64 : 32;
-    int max = bits - 1;
-    tcg_out_extr(s, ext, rd, rn, rn, bits - (m & max));
+    unsigned int bits = ext ? 64 : 32;
+    unsigned int max = bits - 1;
+    tcg_out_extr(s, ext, rd, rn, rn, (bits - m) & max);
 }
 
 static inline void tcg_out_dep(TCGContext *s, TCGType ext, TCGReg rd,
