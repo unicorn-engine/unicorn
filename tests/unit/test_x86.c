@@ -2891,6 +2891,72 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+// "Equal ordered" (substring search) mode. A match that runs past the end of
+// the 16-byte operand counts; one that runs past the string's terminator or
+// explicit length doesn't.
+static void test_x86_pcmpxstri_equal_ordered(void)
+{
+    static const struct {
+        const char *name;
+        const char *code;
+        const char *needle;
+        const char *haystack;
+        uint64_t rax; // length of needle, for PCMPESTRI
+        uint64_t rdx; // length of haystack, for PCMPESTRI
+        uint64_t rcx;
+        uint64_t flags;
+    } cases[] = {
+        // pcmpistri xmm0, xmm1, 0xc
+        {"whole match", "\x66\x0f\x3a\x63\xc1\x0c",
+         "ab\0\0\0\0\0\0\0\0\0\0\0\0\0", "xxabxxxxxxxxxxxx", 0, 0, 2,
+         0x81},
+        {"partial match at the end of the operand",
+         "\x66\x0f\x3a\x63\xc1\x0c",
+         "ab\0\0\0\0\0\0\0\0\0\0\0\0\0", "xxxxxxxxxxxxxxxa", 0, 0, 15,
+         0x81},
+        {"partial match at the terminator", "\x66\x0f\x3a\x63\xc1\x0c",
+         "ab\0\0\0\0\0\0\0\0\0\0\0\0\0", "xxxxxxa\0\0\0\0\0\0\0\0", 0, 0,
+         16, 0xc0},
+        {"empty strings", "\x66\x0f\x3a\x63\xc1\x0c",
+         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+         0, 0, 0, 0x8c1},
+        // pcmpistri xmm0, xmm1, 0xd
+        {"partial match of words", "\x66\x0f\x3a\x63\xc1\x0d",
+         "a\0b\0\0\0\0\0\0\0\0\0\0\0\0", "x\0x\0x\0x\0x\0x\0x\0a", 0, 0, 7,
+         0x81},
+        // pcmpestri xmm0, xmm1, 0xc
+        {"partial match, explicit length", "\x66\x0f\x3a\x61\xc1\x0c",
+         "ab\0\0\0\0\0\0\0\0\0\0\0\0\0", "xxxxxxxxxxxxxxxa", 2, 16, 15,
+         0x81},
+        {"partial match at an explicit length", "\x66\x0f\x3a\x61\xc1\x0c",
+         "ab\0\0\0\0\0\0\0\0\0\0\0\0\0", "xxxxxxabxxxxxxxx", 2, 7, 16,
+         0xc0},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uc_engine *uc;
+        uint64_t rax = cases[i].rax, rdx = cases[i].rdx, rcx = 0, rflags = 0;
+
+        TEST_CASE(cases[i].name);
+        uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_64, cases[i].code, 6);
+        OK(uc_reg_write(uc, UC_X86_REG_XMM0, cases[i].needle));
+        OK(uc_reg_write(uc, UC_X86_REG_XMM1, cases[i].haystack));
+        OK(uc_reg_write(uc, UC_X86_REG_RAX, &rax));
+        OK(uc_reg_write(uc, UC_X86_REG_RDX, &rdx));
+        OK(uc_emu_start(uc, code_start, code_start + 6, 0, 0));
+        OK(uc_reg_read(uc, UC_X86_REG_RCX, &rcx));
+        OK(uc_reg_read(uc, UC_X86_REG_EFLAGS, &rflags));
+
+        TEST_CHECK(rcx == cases[i].rcx);
+        TEST_MSG("rcx = %" PRIu64 ", expected %" PRIu64, rcx, cases[i].rcx);
+        TEST_CHECK((rflags & 0x8c1) == cases[i].flags); // OF, SF, ZF, CF
+        TEST_MSG("flags = %" PRIx64 ", expected %" PRIx64, rflags & 0x8c1,
+                 cases[i].flags);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +3044,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_pcmpxstri_equal_ordered", test_x86_pcmpxstri_equal_ordered},
     {NULL, NULL}};
