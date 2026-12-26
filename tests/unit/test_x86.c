@@ -2891,6 +2891,46 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_x86_fcomi_clears_of_sf_af(void)
+{
+    // mov ebx, 0x7fffffff; add ebx, 1; fld1 -> OF, SF, AF set (0x8d5)
+    const char prefix[] = "\xbb\xff\xff\xff\x7f\x83\xc3\x01\xd9\xe8";
+    // fcomi, fucomi, fcomip, fucomip
+    const char *ops[] = {"\xdb\xf1", "\xdb\xe9", "\xdf\xf1", "\xdf\xe9"};
+
+    for (size_t i = 0; i < 4; i++) {
+        char code[32];
+        uint32_t eflags;
+        size_t n = sizeof(prefix) - 1;
+        uc_engine *uc;
+
+        // equal ST0 and ST1: only ZF (0x40) survives
+        memcpy(code, prefix, n);
+        memcpy(code + n, "\xd9\xe8", 2); // fld1
+        n += 2;
+        memcpy(code + n, ops[i], 2);
+        n += 2;
+        uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_64, code, n);
+        OK(uc_emu_start(uc, code_start, code_start + n, 0, 0));
+        OK(uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags));
+        TEST_CHECK((eflags & 0x8d5) == 0x40);
+        OK(uc_close(uc));
+
+        // ST0 = 0 < ST1 = 1: only CF (0x01) survives
+        n = sizeof(prefix) - 1;
+        memcpy(code, prefix, n);
+        memcpy(code + n, "\xd9\xee", 2); // fldz
+        n += 2;
+        memcpy(code + n, ops[i], 2);
+        n += 2;
+        uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_64, code, n);
+        OK(uc_emu_start(uc, code_start, code_start + n, 0, 0));
+        OK(uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags));
+        TEST_CHECK((eflags & 0x8d5) == 0x01);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +3018,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_fcomi_clears_of_sf_af", test_x86_fcomi_clears_of_sf_af},
     {NULL, NULL}};
