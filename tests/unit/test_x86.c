@@ -2891,6 +2891,87 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_x86_minmax_daz(void)
+{
+    // ldmxcsr [rax]; movdqu xmm0, [rax+16]
+    const char head[] = "\x0f\xae\x10\xf3\x0f\x6f\x40\x10";
+    // movdqu [rax+48], xmm0
+    const char tail[] = "\xf3\x0f\x7f\x40\x30";
+    const uint64_t data_addr = 0x6000;
+    typedef struct {
+        const char *insn;
+        size_t insn_len;
+        uint32_t mxcsr;
+        uint32_t a[4];
+        uint32_t b[4];
+        uint32_t expected[4];
+    } MinMaxDazCase;
+    const MinMaxDazCase cases[] = {
+        // minss / maxss with DAZ: denormal 1e-40 (0x000116c2) becomes +0
+        {"\xf3\x0f\x5d\x40\x20", 5, 0x1fc0,
+         {0x000116c2, 0, 0, 0}, {0x3f800000, 0, 0, 0},
+         {0x00000000, 0, 0, 0}},
+        {"\xf3\x0f\x5f\x40\x20", 5, 0x1fc0,
+         {0x000116c2, 0, 0, 0}, {0xbf800000, 0, 0, 0},
+         {0x00000000, 0, 0, 0}},
+        // DAZ preserves the sign of the squashed operand
+        {"\xf3\x0f\x5d\x40\x20", 5, 0x1fc0,
+         {0x800116c2, 0, 0, 0}, {0x3f800000, 0, 0, 0},
+         {0x80000000, 0, 0, 0}},
+        // scalar double forms: smallest double denormal becomes +0
+        {"\xf2\x0f\x5d\x40\x20", 5, 0x1fc0,
+         {0x00000000, 0x00000001, 0, 0}, {0x00000000, 0x3ff00000, 0, 0},
+         {0x00000000, 0x00000000, 0, 0}},
+        {"\xf2\x0f\x5f\x40\x20", 5, 0x1fc0,
+         {0x00000000, 0x00000001, 0, 0}, {0x00000000, 0xbff00000, 0, 0},
+         {0x00000000, 0x00000000, 0, 0}},
+        // packed single and double forms
+        {"\x0f\x5d\x40\x20", 4, 0x1fc0,
+         {0x000116c2, 0x000116c2, 0x800116c2, 0x800116c2},
+         {0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000},
+         {0x00000000, 0x00000000, 0x80000000, 0x80000000}},
+        {"\x66\x0f\x5f\x40\x20", 5, 0x1fc0,
+         {0x00000000, 0x00000001, 0x00000000, 0x00000001},
+         {0x00000000, 0xbff00000, 0x00000000, 0xbff00000},
+         {0x00000000, 0x00000000, 0x00000000, 0x00000000}},
+        // with DAZ clear, the denormal operand is preserved
+        {"\xf3\x0f\x5d\x40\x20", 5, 0x1f80,
+         {0x000116c2, 0, 0, 0}, {0x3f800000, 0, 0, 0},
+         {0x000116c2, 0, 0, 0}},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const MinMaxDazCase *c = &cases[i];
+        char code[64];
+        uint8_t data[64] = {0};
+        uint32_t result[4];
+        uc_engine *uc;
+        uint64_t rax = data_addr;
+        size_t n = 0;
+
+        memset(code, 0, sizeof(code));
+        memcpy(code + n, head, sizeof(head) - 1);
+        n += sizeof(head) - 1;
+        memcpy(code + n, c->insn, c->insn_len);
+        n += c->insn_len;
+        memcpy(code + n, tail, sizeof(tail) - 1);
+        n += sizeof(tail) - 1;
+
+        memcpy(data, &c->mxcsr, 4);
+        memcpy(data + 16, c->a, 16);
+        memcpy(data + 32, c->b, 16);
+
+        uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_64, code, n);
+        OK(uc_mem_map(uc, data_addr, 0x1000, UC_PROT_ALL));
+        OK(uc_mem_write(uc, data_addr, data, sizeof(data)));
+        OK(uc_reg_write(uc, UC_X86_REG_RAX, &rax));
+        OK(uc_emu_start(uc, code_start, code_start + n, 0, 0));
+        OK(uc_mem_read(uc, data_addr + 48, result, 16));
+        TEST_CHECK(memcmp(result, c->expected, 16) == 0);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +3059,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_minmax_daz", test_x86_minmax_daz},
     {NULL, NULL}};
