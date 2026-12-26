@@ -613,11 +613,13 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 /* Note that the choice of comparison op here is important to get the
  * special cases right: for min and max Intel specifies that (-0,0),
  * (NaN, anything) and (anything, NaN) return the second argument.
+ *
+ * MXCSR.DAZ requires flushing denormal source operands to signed zero before
+ * the operation.  float*_lt() squashes its arguments internally, but the
+ * result must be the squashed operand rather than the original denormal.
  */
-#define FPU_MIN(size, a, b)                                     \
-    (float ## size ## _lt(a, b, &env->sse_status) ? (a) : (b))
-#define FPU_MAX(size, a, b)                                     \
-    (float ## size ## _lt(b, a, &env->sse_status) ? (a) : (b))
+#define FPU_MIN(size, a, b) fpu_min ## size(env, a, b)
+#define FPU_MAX(size, a, b) fpu_max ## size(env, a, b)
 
 SSE_HELPER_S(add, FPU_ADD)
 SSE_HELPER_S(sub, FPU_SUB)

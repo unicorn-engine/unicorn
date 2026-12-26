@@ -1632,6 +1632,38 @@ void helper_movq(CPUX86State *env, void *d, void *s)
     *(uint64_t *)d = *(uint64_t *)s;
 }
 
+/* MXCSR.DAZ requires flushing denormal source operands to signed zero before
+ * the operation.  float*_lt() squashes its arguments internally, but min/max
+ * must return the squashed operand rather than the original denormal.
+ */
+static inline float32 fpu_min32(CPUX86State *env, float32 a, float32 b)
+{
+    a = float32_squash_input_denormal(a, &env->sse_status);
+    b = float32_squash_input_denormal(b, &env->sse_status);
+    return float32_lt(a, b, &env->sse_status) ? a : b;
+}
+
+static inline float32 fpu_max32(CPUX86State *env, float32 a, float32 b)
+{
+    a = float32_squash_input_denormal(a, &env->sse_status);
+    b = float32_squash_input_denormal(b, &env->sse_status);
+    return float32_lt(b, a, &env->sse_status) ? a : b;
+}
+
+static inline float64 fpu_min64(CPUX86State *env, float64 a, float64 b)
+{
+    a = float64_squash_input_denormal(a, &env->sse_status);
+    b = float64_squash_input_denormal(b, &env->sse_status);
+    return float64_lt(a, b, &env->sse_status) ? a : b;
+}
+
+static inline float64 fpu_max64(CPUX86State *env, float64 a, float64 b)
+{
+    a = float64_squash_input_denormal(a, &env->sse_status);
+    b = float64_squash_input_denormal(b, &env->sse_status);
+    return float64_lt(b, a, &env->sse_status) ? a : b;
+}
+
 #define SHIFT 0
 #include "ops_sse.h"
 
