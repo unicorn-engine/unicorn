@@ -2891,6 +2891,27 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_x86_emms_clears_fpu_top(void)
+{
+    // fninit; fld1; emms, and fninit; fld1; fld1; fld1; emms
+    const char *cases[] = {
+        "\xdb\xe3\xd9\xe8\x0f\x77",
+        "\xdb\xe3\xd9\xe8\xd9\xe8\xd9\xe8\x0f\x77",
+    };
+    const size_t sizes[] = {6, 10};
+
+    for (size_t i = 0; i < 2; i++) {
+        uc_engine *uc;
+        uint16_t fpsw;
+
+        uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_64, cases[i], sizes[i]);
+        OK(uc_emu_start(uc, code_start, code_start + sizes[i], 0, 0));
+        OK(uc_reg_read(uc, UC_X86_REG_FPSW, &fpsw));
+        TEST_CHECK(((fpsw >> 11) & 7) == 0);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +2999,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_emms_clears_fpu_top", test_x86_emms_clears_fpu_top},
     {NULL, NULL}};

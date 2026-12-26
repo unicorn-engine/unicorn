@@ -1621,9 +1621,10 @@ void helper_enter_mmx(CPUX86State *env)
 
 void helper_emms(CPUX86State *env)
 {
-    /* set to empty state */
+    /* set to empty state, and reset TOP (Intel SDM Vol. 3, EMMS) */
     *(uint32_t *)(env->fptags) = 0x01010101;
     *(uint32_t *)(env->fptags + 4) = 0x01010101;
+    env->fpstt = 0;
 }
 
 /* XXX: suppress */
