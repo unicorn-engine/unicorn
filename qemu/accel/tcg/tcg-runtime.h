@@ -260,4 +260,7 @@ DEF_HELPER_FLAGS_4(gvec_leu64, TCG_CALL_NO_RWG, void, ptr, ptr, ptr, i32)
 
 DEF_HELPER_FLAGS_5(gvec_bitsel, TCG_CALL_NO_RWG, void, ptr, ptr, ptr, ptr, i32)
 
+#if defined(UNICORN_X86_BLOCK_COUNT) && defined(TARGET_I386)
+DEF_HELPER_2(check_x86_block, void, ptr, ptr)
+#endif
 DEF_HELPER_2(check_exit_request, void, ptr, i32)

@@ -891,6 +891,48 @@ static void test_x86_clear_count_cache(void)
     OK(uc_close(uc));
 }
 
+// Warm a directly linked loop without a count, then stop inside its cached
+// translation. The next start must resume at the first unexecuted instruction.
+static void test_x86_count_cached_rx_loop(void)
+{
+    uc_engine *uc;
+    // inc eax / dec ecx / jnz -4
+    const char code[] = "\x40\x49\x75\xfc";
+    const uint64_t end = code_start + sizeof(code) - 1;
+    const size_t instructions_per_iteration = 3;
+    const size_t full_iterations = 4;
+    const size_t count = full_iterations * instructions_per_iteration + 1;
+    const uint32_t iterations = 9;
+    uint32_t eax = 0, ecx = 3, eip;
+
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code, sizeof(code) - 1);
+    OK(uc_mem_protect(uc, code_start, code_len, UC_PROT_READ | UC_PROT_EXEC));
+    OK(uc_reg_write(uc, UC_X86_REG_ECX, &ecx));
+    OK(uc_emu_start(uc, code_start, end, 0, 0));
+
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &eax));
+    OK(uc_reg_write(uc, UC_X86_REG_ECX, &iterations));
+    OK(uc_emu_start(uc, code_start, end, 0, count));
+    OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+    OK(uc_reg_read(uc, UC_X86_REG_ECX, &ecx));
+    OK(uc_reg_read(uc, UC_X86_REG_EIP, &eip));
+    TEST_CHECK(eax == full_iterations + 1);
+    TEST_CHECK(ecx == iterations - full_iterations);
+    TEST_CHECK(eip == code_start + 1);
+
+    // Execute only DEC. The uncounted JNZ must see its flags.
+    OK(uc_emu_start(uc, eip, end, 0, 1));
+    OK(uc_reg_read(uc, UC_X86_REG_EIP, &eip));
+    TEST_CHECK(eip == code_start + 2);
+    OK(uc_emu_start(uc, eip, end, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+    OK(uc_reg_read(uc, UC_X86_REG_ECX, &ecx));
+    TEST_CHECK(eax == iterations);
+    TEST_CHECK(ecx == 0);
+
+    OK(uc_close(uc));
+}
+
 // This is a regression bug.
 static void test_x86_clear_empty_tb(void)
 {
@@ -2935,6 +2977,7 @@ TEST_LIST = {
     {"test_x86_bzhi_index_boundary", test_x86_bzhi_index_boundary},
     {"test_x86_nested_uc_emu_start_exits", test_x86_nested_uc_emu_start_exits},
     {"test_x86_clear_count_cache", test_x86_clear_count_cache},
+    {"test_x86_count_cached_rx_loop", test_x86_count_cached_rx_loop},
     {"test_x86_correct_address_in_small_jump_hook",
      test_x86_correct_address_in_small_jump_hook},
     {"test_x86_correct_address_in_long_jump_hook",

@@ -384,6 +384,10 @@ struct uc_struct {
 
     size_t emu_counter; // current counter of uc_emu_start()
     size_t emu_count;   // save counter of uc_emu_start()
+#ifdef UNICORN_X86_BLOCK_COUNT
+    // Active uc_emu_start frame, or NULL for uncounted and traced execution.
+    size_t *block_budget;
+#endif
 
     int size_recur_mem; // size for mem access when in a recursive call
 

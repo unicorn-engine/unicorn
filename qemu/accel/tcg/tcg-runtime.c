@@ -165,24 +165,67 @@ void HELPER(exit_atomic)(CPUArchState *env)
     cpu_loop_exit_atomic(env_cpu(env), GETPC());
 }
 
-void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
+static void exit_requested(uc_engine *uc, uintptr_t pc)
+{
+    /* Match cpu_tb_exec when a requested stop bypasses its normal return. */
+    if (uc->nested_level == 1) {
+        /* Only the outermost uc_emu_start unlocks the JIT for writing. */
+        tb_exec_unlock(uc);
+    }
+    uc->cpu->tcg_exit_req = 0;
+
+    if (uc->skip_sync_pc_on_exit) {
+        uc->skip_sync_pc_on_exit = false;
+        cpu_loop_exit(uc->cpu);
+    } else {
+        cpu_loop_exit_restore(uc->cpu, pc);
+    }
+}
+
+void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot)
+{
     uc_engine *uc = p;
 
     if (cpu_loop_exit_requested(uc->cpu) && !in_delay_slot) {
-        // There are stil something we have to before exiting to be compatible with previous behaviors
-
-        // from cpu_tb_exec
-        if (uc->nested_level == 1) {
-            // Only unlock (allow writing to JIT area) if we are the outmost uc_emu_start
-            tb_exec_unlock(uc);
-        }
-        uc->cpu->tcg_exit_req = 0;
-
-        if (uc->skip_sync_pc_on_exit) {
-            uc->skip_sync_pc_on_exit = false;
-            cpu_loop_exit(uc->cpu);
-        } else {
-            cpu_loop_exit_restore(uc->cpu, GETPC());
-        }
+        exit_requested(uc, GETPC());
     }
 }
+
+#if defined(UNICORN_X86_BLOCK_COUNT) && defined(TARGET_I386)
+/* Re-enter the dispatcher at this TB's start, including its segment base. */
+static void split_or_stop(uc_engine *uc, TranslationBlock *tb, size_t left)
+{
+    CPUState *cpu = uc->cpu;
+
+    CPU_GET_CLASS(cpu)->synchronize_from_tb(cpu, tb);
+    if (left && tb->icount) {
+        /*
+         * The remainder is smaller than a TB, so it fits CF_COUNT_MASK.
+         * Retry the same PC with a shorter translation.
+         */
+        cpu->cflags_next_tb = curr_cflags() | (uint32_t)left;
+    } else {
+        uc_emu_stop(uc);
+    }
+    cpu->tcg_exit_req = 0;
+    cpu_loop_exit_noexc(cpu);
+}
+
+/* Direct jumps bypass the dispatcher, but still reach this prologue. */
+void HELPER(check_x86_block)(void *opaque, void *block)
+{
+    uc_engine *uc = opaque;
+    TranslationBlock *tb = block;
+    size_t *left = uc->block_budget;
+
+    if (unlikely(cpu_loop_exit_requested(uc->cpu))) {
+        exit_requested(uc, GETPC());
+    }
+    if (left) {
+        if (unlikely(!tb->icount || *left < tb->icount)) {
+            split_or_stop(uc, tb, *left);
+        }
+        *left -= tb->icount;
+    }
+}
+#endif

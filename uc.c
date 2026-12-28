@@ -1057,6 +1057,40 @@ static void enable_emu_timer(uc_engine *uc, uint64_t timeout)
                        QEMU_THREAD_JOINABLE);
 }
 
+#ifdef UNICORN_X86_BLOCK_COUNT
+/* An early exit or a callback that redirects the PC can leave part of a
+ * charged TB unexecuted. Use the instruction hook for those configurations. */
+static bool can_count_blocks(uc_engine *uc)
+{
+    const uint32_t mutable_code = UC_PROT_WRITE | UC_PROT_EXEC;
+    unsigned int i;
+
+    if (uc->arch != UC_ARCH_X86 || uc->nested_level != 1) {
+        return false;
+    }
+
+    /* An earlier run may have left only our own count hook installed.
+     * uc_emu_start removes it before entering the block-counting path. */
+    for (i = 0; i < UC_HOOK_MAX; ++i) {
+        const struct list_item *item = uc->hook[i].head;
+
+        if (item && (i != UC_HOOK_CODE_IDX || item->next ||
+                     (uc_hook)item->data != uc->count_hook)) {
+            return false;
+        }
+    }
+
+    for (i = 0; i < uc->mapped_block_count; ++i) {
+        const MemoryRegion *mr = uc->mapped_blocks[i];
+
+        if (!mr->ram || (mr->perms & mutable_code) == mutable_code) {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
+
 static void hook_count_cb(struct uc_struct *uc, uint64_t address, uint32_t size,
                           void *user_data)
 {
@@ -1212,6 +1246,15 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     uc->skip_sync_pc_on_exit = false;
     uc->stop_request = false;
 
+#ifdef UNICORN_X86_BLOCK_COUNT
+    size_t remaining = 0;
+
+    if (count && can_count_blocks(uc)) {
+        remaining = count;
+        count = 0;
+    }
+#endif
+
     uc->emu_count = count;
     // remove count hook if counting isn't necessary
     if (count <= 0 && uc->count_hook != 0) {
@@ -1248,7 +1291,15 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
         enable_emu_timer(uc, timeout * 1000); // microseconds -> nanoseconds
     }
 
+#ifdef UNICORN_X86_BLOCK_COUNT
+    // A callback may start another emulation on this engine.
+    size_t *outer_budget = uc->block_budget;
+    uc->block_budget = remaining ? &remaining : NULL;
+#endif
     uc->vm_start(uc);
+#ifdef UNICORN_X86_BLOCK_COUNT
+    uc->block_budget = outer_budget;
+#endif
 
     uc->nested_level--;
 
