@@ -88,6 +88,7 @@ option(UNICORN_BUILD_TESTS "Build unicorn tests" ${PROJECT_IS_TOP_LEVEL})
 option(UNICORN_INSTALL "Enable unicorn installation" ${PROJECT_IS_TOP_LEVEL})
 set(UNICORN_ARCH "x86;arm;aarch64;riscv;mips;sparc;m68k;ppc;s390x;tricore" CACHE STRING "Enabled unicorn architectures")
 option(UNICORN_TRACER "Trace unicorn execution" OFF)
+option(UNICORN_X86_BLOCK_COUNT "Count x86 instructions by translation block when safe" OFF)
 # On Windows the code generation buffer is committed lazily through a
 # process-global vectored exception handler (VEH). Disabling this compiles out
 # the VEH and makes preallocation (commit upfront) mandatory. No effect on
@@ -120,6 +121,11 @@ include_directories(
 # QEMU logging facility
 if (UNICORN_LOGGING)
     add_compile_options(-DUNICORN_LOGGING)
+endif()
+
+# All targets sharing uc_struct need the same layout.
+if (UNICORN_HAS_X86 AND UNICORN_X86_BLOCK_COUNT)
+    add_compile_options(-DUNICORN_X86_BLOCK_COUNT)
 endif()
 
 # Windows vectored exception handler for lazy code buffer commit

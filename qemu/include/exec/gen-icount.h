@@ -33,6 +33,12 @@ static inline void gen_io_end(TCGContext *tcg_ctx)
 static inline void gen_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
 {
     TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
+#if defined(UNICORN_X86_BLOCK_COUNT) && defined(TARGET_I386)
+    /* Include direct jumps and translations cached before a counted run. */
+    TCGv_ptr block = tcg_const_ptr(tcg_ctx, tb);
+    gen_helper_check_x86_block(tcg_ctx, puc, block);
+    tcg_temp_free_ptr(tcg_ctx, block);
+#else
     TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
     // Unicorn:
     //    We CANT'T use brcondi_i32 here or we will fail liveness analysis
@@ -42,6 +48,7 @@ static inline void gen_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
     }
     gen_helper_check_exit_request(tcg_ctx, puc, tmp);
     tcg_temp_free_i32(tcg_ctx, tmp);
+#endif
     tcg_temp_free_ptr(tcg_ctx, puc);
 }
 
