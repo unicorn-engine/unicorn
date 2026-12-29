@@ -1025,6 +1025,30 @@ static void test_arm64_context_cp_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_arm64_fp16_two_reg_misc_unallocated(void)
+{
+    static const uint32_t unalloc_insns[] = {
+        0x2ef8b942,
+        0x6ef8b942,
+    };
+
+    for (size_t i = 0; i < sizeof(unalloc_insns) / sizeof(unalloc_insns[0]);
+         i++) {
+        uc_engine *uc;
+        uint32_t insn = LEINT32(unalloc_insns[i]);
+        uint64_t cpacr = 3 << 20;
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)&insn,
+                        sizeof(insn), UC_CPU_ARM64_MAX);
+        OK(uc_reg_write(uc, UC_ARM64_REG_CPACR_EL1, &cpacr));
+
+        uc_assert_err(UC_ERR_EXCEPTION,
+                      uc_emu_start(uc, code_start, code_start + sizeof(insn),
+                                   0, 1));
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1050,4 +1074,6 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_context_hw_breakpoint",
               test_arm64_context_hw_breakpoint},
              {"test_arm64_context_cp_reg", test_arm64_context_cp_reg},
+             {"test_arm64_fp16_two_reg_misc_unallocated",
+              test_arm64_fp16_two_reg_misc_unallocated},
              {NULL, NULL}};
