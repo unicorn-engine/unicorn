@@ -12912,6 +12912,7 @@ static void disas_simd_two_reg_misc_fp16(DisasContext *s, uint32_t insn)
     bool is_q;
     bool is_scalar;
     bool only_in_vector = false;
+    bool only_in_scalar = false;
 
     int pass;
     TCGv_i32 tcg_rmode = NULL;
@@ -12967,7 +12968,9 @@ static void disas_simd_two_reg_misc_fp16(DisasContext *s, uint32_t insn)
         handle_2misc_fcmp_zero(s, fpop, is_scalar, 0, is_q, MO_16, rn, rd);
         return;
     case 0x3d: /* FRECPE */
+        break;
     case 0x3f: /* FRECPX */
+        only_in_scalar = true;
         break;
     case 0x18: /* FRINTN */
         need_rmode = true;
@@ -13040,17 +13043,26 @@ static void disas_simd_two_reg_misc_fp16(DisasContext *s, uint32_t insn)
         rmode = FPROUNDING_ZERO;
         break;
     case 0x2f: /* FABS */
+        only_in_vector = true;
+        need_fpst = false;
+        break;
     case 0x6f: /* FNEG */
         need_fpst = false;
         break;
     case 0x7d: /* FRSQRTE */
+        break;
     case 0x7f: /* FSQRT (vector) */
+        only_in_vector = true;
         break;
     default:
-        fprintf(stderr, "%s: insn %#04x fpop %#2x\n", __func__, insn, fpop);
-        g_assert_not_reached();
+        unallocated_encoding(s);
+        return;
     }
 
+    if (only_in_scalar && !is_scalar) {
+        unallocated_encoding(s);
+        return;
+    }
 
     /* Check additional constraints for the scalar encoding */
     if (is_scalar) {

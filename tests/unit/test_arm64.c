@@ -1025,6 +1025,67 @@ static void test_arm64_context_cp_reg(void)
     OK(uc_close(uc));
 }
 
+static bool fpop_in_list(const uint8_t *list, size_t count, uint32_t fpop)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        if (list[i] == fpop) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_arm64_fp16_two_reg_misc_fpop(void)
+{
+    static const uint8_t vector_ok[] = {
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x2c, 0x2d, 0x2e, 0x2f,
+        0x38, 0x39, 0x3a, 0x3b, 0x3d, 0x58, 0x59, 0x5a, 0x5b, 0x5c,
+        0x5d, 0x6c, 0x6d, 0x6f, 0x79, 0x7a, 0x7b, 0x7d, 0x7f,
+    };
+    static const uint8_t scalar_ok[] = {
+        0x1a, 0x1b, 0x1c, 0x1d, 0x2c, 0x2d, 0x2e, 0x3a, 0x3b, 0x3d,
+        0x3f, 0x5a, 0x5b, 0x5c, 0x5d, 0x6c, 0x6d, 0x6f, 0x7a, 0x7b,
+        0x7d,
+    };
+    uint32_t is_scalar;
+
+    for (is_scalar = 0; is_scalar <= 1; is_scalar++) {
+        const uint8_t *valid = is_scalar ? scalar_ok : vector_ok;
+        size_t valid_count = is_scalar ? sizeof(scalar_ok) : sizeof(vector_ok);
+        uint32_t fpop;
+
+        for (fpop = 0; fpop < 0x80; fpop++) {
+            uc_engine *uc;
+            uint32_t raw_insn = 0x0e780800 | ((fpop & 0x40) << 23) |
+                                ((fpop & 0x20) << 18) |
+                                ((fpop & 0x1f) << 12) | (is_scalar << 28);
+            uint32_t insn;
+            uint64_t cpacr = 3 << 20;
+
+            if (is_scalar) {
+                raw_insn |= 1U << 30;
+            }
+            insn = LEINT32(raw_insn);
+
+            uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM,
+                            (const char *)&insn, sizeof(insn),
+                            UC_CPU_ARM64_MAX);
+            OK(uc_reg_write(uc, UC_ARM64_REG_CPACR_EL1, &cpacr));
+            if (fpop_in_list(valid, valid_count, fpop)) {
+                OK(uc_emu_start(uc, code_start, code_start + sizeof(insn), 0,
+                                1));
+            } else {
+                uc_assert_err(UC_ERR_EXCEPTION,
+                              uc_emu_start(uc, code_start,
+                                           code_start + sizeof(insn), 0, 1));
+            }
+            OK(uc_close(uc));
+        }
+    }
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1050,4 +1111,6 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_context_hw_breakpoint",
               test_arm64_context_hw_breakpoint},
              {"test_arm64_context_cp_reg", test_arm64_context_cp_reg},
+             {"test_arm64_fp16_two_reg_misc_fpop",
+              test_arm64_fp16_two_reg_misc_fpop},
              {NULL, NULL}};
