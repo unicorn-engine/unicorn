@@ -1246,6 +1246,50 @@ static void test_arm_context_cp_reg(void)
     OK(uc_close(uc));
 }
 
+// A 64-bit lane in a D register needs the scalar instructions on an aarch64
+// host. The vector encodings are reserved and raise SIGILL.
+static void test_arm_neon_64bit_lane(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t insn;
+        uint64_t d1;
+        uint64_t d2;
+        uint64_t d0;
+    } cases[] = {
+        {"vqadd.s64 d0, d1, d2", 0xf2310012, INT64_MAX, 1, INT64_MAX},
+        {"vqadd.u64 d0, d1, d2", 0xf3310012, UINT64_MAX, 1, UINT64_MAX},
+        {"vqsub.s64 d0, d1, d2", 0xf2310212, 1ULL << 63, 1, 1ULL << 63},
+        {"vqsub.u64 d0, d1, d2", 0xf3310212, 0, 1, 0},
+        {"vshl.s64 d0, d1, d2", 0xf2320401, 1ULL << 63, 0xff, 3ULL << 62},
+        {"vshl.u64 d0, d1, d2", 0xf3320401, 1ULL << 63, 0xff, 1ULL << 62},
+    };
+    uint32_t cpacr = 0xf << 20; // Full access to CP10 and CP11
+    uint32_t fpexc = 1UL << 30; // FPEXC.EN
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uc_engine *uc;
+        uint32_t code = LEINT32(cases[i].insn);
+        uint64_t d0 = 0;
+
+        TEST_CASE(cases[i].name);
+        uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (const char *)&code,
+                        sizeof(code), UC_CPU_ARM_CORTEX_A15);
+        OK(uc_reg_write(uc, UC_ARM_REG_C1_C0_2, &cpacr));
+        OK(uc_reg_write(uc, UC_ARM_REG_FPEXC, &fpexc));
+        OK(uc_reg_write(uc, UC_ARM_REG_D1, &cases[i].d1));
+        OK(uc_reg_write(uc, UC_ARM_REG_D2, &cases[i].d2));
+
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+
+        OK(uc_reg_read(uc, UC_ARM_REG_D0, &d0));
+        TEST_CHECK(d0 == cases[i].d0);
+        TEST_MSG("d0 = 0x%016" PRIx64, d0);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1283,4 +1327,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_context", test_arm_context},
              {"test_arm_context_hw_breakpoint", test_arm_context_hw_breakpoint},
              {"test_arm_context_cp_reg", test_arm_context_cp_reg},
+             {"test_arm_neon_64bit_lane", test_arm_neon_64bit_lane},
              {NULL, NULL}};
