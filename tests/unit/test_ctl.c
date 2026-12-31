@@ -585,6 +585,35 @@ static void test_context_nested_restore(void)
     OK(uc_close(uc));
 }
 
+static void test_close_in_hook_callback(uc_engine *uc, uint32_t intno,
+                                        void *user_data)
+{
+    OK(uc_close((uc_engine *)user_data));
+    // This writes to the translated code: it takes out the loop's jump.
+    OK(uc_ctl_remove_cache(uc, code_start, code_start + 3));
+}
+
+// The JIT's write protection on Apple Silicon belongs to the thread, so closing
+// one engine must not change it for another engine that is running.
+static void test_close_in_hook(void)
+{
+    // loop: dec eax; jne loop; int 0x80
+    const char code[] = "\x48\x75\xfd\xcd\x80";
+    uc_engine *uc, *other;
+    uc_hook hook;
+    uint32_t eax = 5;
+
+    uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, code, sizeof(code) - 1);
+    uc_common_setup(&other, UC_ARCH_X86, UC_MODE_32, code, sizeof(code) - 1);
+    OK(uc_reg_write(uc, UC_X86_REG_EAX, &eax));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_INTR, test_close_in_hook_callback, other,
+                   1, 0));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+    TEST_CHECK(eax == 0);
+    OK(uc_close(uc));
+}
+
 static bool test_tlb_clear_tlb(uc_engine *uc, uint64_t addr, uc_mem_type type,
                                uc_tlb_entry *result, void *user_data)
 {
@@ -769,6 +798,7 @@ TEST_LIST = {
     {"test_uc_emu_stop_set_ip", test_uc_emu_stop_set_ip},
     {"test_uc_set_ip_write_apis", test_uc_set_ip_write_apis},
     {"test_context_nested_restore", test_context_nested_restore},
+    {"test_close_in_hook", test_close_in_hook},
     {"test_tlb_clear", test_tlb_clear},
     {"test_noexec", test_noexec},
     {"test_add_block_hook", test_add_block_hook},
