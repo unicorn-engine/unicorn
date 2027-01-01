@@ -4910,19 +4910,28 @@ static target_ulong disas_insn(DisasContext *s, CPUState *cpu)
         prefix_count++;
         goto next_byte;
     case 0x2e:
-        s->override = R_CS;
+        /* CS/SS/DS/ES overrides are ignored in 64-bit mode.  */
+        if (!CODE64(s)) {
+            s->override = R_CS;
+        }
         prefix_count++;
         goto next_byte;
     case 0x36:
-        s->override = R_SS;
+        if (!CODE64(s)) {
+            s->override = R_SS;
+        }
         prefix_count++;
         goto next_byte;
     case 0x3e:
-        s->override = R_DS;
+        if (!CODE64(s)) {
+            s->override = R_DS;
+        }
         prefix_count++;
         goto next_byte;
     case 0x26:
-        s->override = R_ES;
+        if (!CODE64(s)) {
+            s->override = R_ES;
+        }
         prefix_count++;
         goto next_byte;
     case 0x64:

@@ -2891,6 +2891,87 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_x86_64_ignored_segment_prefix(void)
+{
+    uc_engine *uc;
+    const uint8_t ignored[] = {0x2e, 0x36, 0x3e, 0x26}; // cs, ss, ds, es
+    const uint8_t used[] = {0x64, 0x65};                // fs, gs
+    const int base_regs[] = {UC_X86_REG_FS_BASE, UC_X86_REG_GS_BASE};
+    uint64_t rbx = code_start + 0x1000;
+    uint64_t base = 0x1000;
+    uint32_t flat_data = 0x11111111;
+    uint32_t seg_data = 0x22222222;
+
+    for (int i = 0; i < sizeof(ignored); i++) {
+        for (int j = 0; j < sizeof(used); j++) {
+            for (int order = 0; order < 2; order++) {
+                // mov eax, fs/gs:[rbx]
+                char code[] = {order ? ignored[i] : used[j],
+                               order ? used[j] : ignored[i], 0x8b, 0x03};
+                uint32_t eax = 0;
+
+                uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_64, code,
+                                sizeof(code));
+                OK(uc_mem_write(uc, rbx, &flat_data, sizeof(flat_data)));
+                OK(uc_mem_write(uc, rbx + base, &seg_data, sizeof(seg_data)));
+                OK(uc_reg_write(uc, UC_X86_REG_RBX, &rbx));
+                OK(uc_reg_write(uc, base_regs[j], &base));
+
+                OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0,
+                                0));
+
+                OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+                TEST_CHECK(eax == seg_data);
+                TEST_MSG("prefixes %02x %02x: eax = %x", (uint8_t)code[0],
+                         (uint8_t)code[1], eax);
+
+                OK(uc_close(uc));
+            }
+        }
+    }
+}
+
+static void test_x86_32_segment_prefix(void)
+{
+    uc_engine *uc;
+    // The default segment is ss for [ebp] and ds for [ebx].
+    const char codes[][4] = {
+        {0x36, 0x8b, 0x43, 0x00}, // mov eax, ss:[ebx]
+        {0x3e, 0x8b, 0x45, 0x00}, // mov eax, ds:[ebp]
+        {0x26, 0x8b, 0x43, 0x00}, // mov eax, es:[ebx]
+    };
+    const int seg_regs[] = {UC_X86_REG_SS, UC_X86_REG_DS, UC_X86_REG_ES};
+    // selector 0x8: writable data, base = 0x1000, limit = 4G
+    const uint64_t gdt[] = {0, 0x00cf93001000ffff};
+    uc_x86_mmr gdtr = {0, code_start + 0x3000, sizeof(gdt) - 1, 0};
+    uint16_t selector = 0x8;
+    uint32_t addr = code_start + 0x1000;
+    uint32_t flat_data = 0x11111111;
+    uint32_t seg_data = 0x22222222;
+
+    for (int i = 0; i < 3; i++) {
+        uint32_t eax = 0;
+
+        uc_common_setup(&uc, UC_ARCH_X86, UC_MODE_32, codes[i],
+                        sizeof(codes[i]));
+        OK(uc_mem_write(uc, addr, &flat_data, sizeof(flat_data)));
+        OK(uc_mem_write(uc, addr + 0x1000, &seg_data, sizeof(seg_data)));
+        OK(uc_mem_write(uc, gdtr.base, gdt, sizeof(gdt)));
+        OK(uc_reg_write(uc, UC_X86_REG_GDTR, &gdtr));
+        OK(uc_reg_write(uc, seg_regs[i], &selector));
+        OK(uc_reg_write(uc, UC_X86_REG_EBX, &addr));
+        OK(uc_reg_write(uc, UC_X86_REG_EBP, &addr));
+
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(codes[i]), 0, 0));
+
+        OK(uc_reg_read(uc, UC_X86_REG_EAX, &eax));
+        TEST_CHECK(eax == seg_data);
+        TEST_MSG("prefix %02x: eax = %x", (uint8_t)codes[i][0], eax);
+
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +3059,6 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_64_ignored_segment_prefix", test_x86_64_ignored_segment_prefix},
+    {"test_x86_32_segment_prefix", test_x86_32_segment_prefix},
     {NULL, NULL}};
