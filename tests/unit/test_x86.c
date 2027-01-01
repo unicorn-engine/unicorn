@@ -2891,6 +2891,27 @@ static void test_x86_lock_btc_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_x86_extrq_imm_rm(void)
+{
+    uc_engine *uc;
+    char code[] = "\x66\x0f\x78\xc1\x08\x04";
+    uint64_t xmm0[2] = {0x1122334455667788, 0};
+    uint64_t xmm1[2] = {0x99aabbccddeeffab, 0};
+
+    OK(uc_open(UC_ARCH_X86, UC_MODE_64, &uc));
+    OK(uc_ctl_set_cpu_model(uc, UC_CPU_X86_EPYC));
+    OK(uc_mem_map(uc, code_start, code_len, UC_PROT_ALL));
+    OK(uc_mem_write(uc, code_start, code, sizeof(code) - 1));
+    OK(uc_reg_write(uc, UC_X86_REG_XMM0, xmm0));
+    OK(uc_reg_write(uc, UC_X86_REG_XMM1, xmm1));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_X86_REG_XMM0, xmm0));
+    OK(uc_reg_read(uc, UC_X86_REG_XMM1, xmm1));
+    TEST_CHECK(xmm0[0] == 0x1122334455667788);
+    TEST_CHECK(xmm1[0] == 0xfa);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {
     {"test_x86_in", test_x86_in},
     {"test_x86_out", test_x86_out},
@@ -2978,4 +2999,5 @@ TEST_LIST = {
     {"test_x86_lock_bt_reg", test_x86_lock_bt_reg},
     {"test_x86_lock_btc_mem", test_x86_lock_btc_mem},
     {"test_x86_lock_btc_reg", test_x86_lock_btc_reg},
+    {"test_x86_extrq_imm_rm", test_x86_extrq_imm_rm},
     {NULL, NULL}};

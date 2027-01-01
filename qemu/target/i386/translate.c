@@ -3623,12 +3623,16 @@ static void gen_sse(CPUX86State *env, DisasContext *s, int b,
             {
                 int bit_index, field_length;
 
-                if (b1 == 1 && reg != 0)
+                if (b1 == 1 && (reg != 0 || mod != 3))
                     goto illegal_op;
                 field_length = x86_ldub_code(env, s) & 0x3F;
                 bit_index = x86_ldub_code(env, s) & 0x3F;
+                if (b1 == 1)
+                    rm = (modrm & 7) | REX_B(s);
+                else
+                    rm = reg;
                 tcg_gen_addi_ptr(tcg_ctx, s->ptr0, tcg_ctx->cpu_env,
-                    offsetof(CPUX86State,xmm_regs[reg]));
+                    offsetof(CPUX86State,xmm_regs[rm]));
                 if (b1 == 1)
                     gen_helper_extrq_i(tcg_ctx, tcg_ctx->cpu_env, s->ptr0,
                                        tcg_const_i32(tcg_ctx, bit_index),
