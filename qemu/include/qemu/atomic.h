@@ -17,9 +17,14 @@
 
 #include "qemu/compiler.h"
 
-// we do not really support multiple CPUs, so we dont care
-#define smp_mb()
-#define smp_wmb()
+// we do not really support multiple CPUs, but another thread can stop the one
+#ifdef _MSC_VER
+#include <windows.h>
+#define smp_mb() MemoryBarrier()
+#else
+#define smp_mb() __sync_synchronize()
+#endif
+#define smp_wmb() smp_mb()
 #define smp_rmb()
 #define barrier()
 

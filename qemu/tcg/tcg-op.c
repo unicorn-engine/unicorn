@@ -2860,12 +2860,13 @@ void check_exit_request(TCGContext *tcg_ctx)
     }
 
     TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
-    TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
+    TCGv_i32 tmp = tcg_const_i32(tcg_ctx, UC_EXIT_CHECK_IN_TB);
     // Unicorn:
     //    We CANT'T use brcondi_i32 here or we will fail liveness analysis
     //    because it marks the end of BB
     if (tcg_ctx->delay_slot_flag != NULL) {
-        tcg_gen_mov_i32(tcg_ctx, tmp, tcg_ctx->delay_slot_flag);
+        tcg_gen_ori_i32(tcg_ctx, tmp, tcg_ctx->delay_slot_flag,
+                        UC_EXIT_CHECK_IN_TB);
     }
     gen_helper_check_exit_request(tcg_ctx, puc, tmp);
     tcg_temp_free_i32(tcg_ctx, tmp);

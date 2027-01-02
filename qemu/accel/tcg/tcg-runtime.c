@@ -165,10 +165,18 @@ void HELPER(exit_atomic)(CPUArchState *env)
     cpu_loop_exit_atomic(env_cpu(env), GETPC());
 }
 
-void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
+void HELPER(check_exit_request)(void *p, uint32_t flags) {
     uc_engine *uc = p;
 
-    if (cpu_loop_exit_requested(uc->cpu) && !in_delay_slot) {
+    if (cpu_loop_exit_requested(uc->cpu) &&
+        !(flags & ~UC_EXIT_CHECK_IN_TB)) {
+        // A memory access has already happened when this runs after it, but the
+        // PC restored below is still its own. So a stop from another thread has
+        // to wait for the next TB, or resuming would do the access twice.
+        if ((flags & UC_EXIT_CHECK_IN_TB) && !uc->cpu->tcg_exit_req) {
+            return;
+        }
+
         // There are stil something we have to before exiting to be compatible with previous behaviors
 
         // from cpu_tb_exec

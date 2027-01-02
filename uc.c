@@ -28,6 +28,7 @@
 #include "qemu/target/tricore/unicorn.h"
 
 #include "qemu/include/tcg/tcg-apple-jit.h"
+#include "qemu/include/qemu/atomic.h"
 #include "qemu/include/qemu/queue.h"
 #include "qemu-common.h"
 
@@ -1026,6 +1027,31 @@ uc_err uc_mem_write(uc_engine *uc, uint64_t address, const void *_bytes,
     }
 }
 
+// Ask for an exit where the next TB starts. Any thread can call this.
+static void exit_at_next_tb(uc_engine *uc)
+{
+    // Ensure a thread that sees the exit request sees uc->stop_pending.
+    smp_wmb();
+    uc->cpu->exit_request = 1;
+    // Ensure cpu_exec will see the exit request after TCG has exited.
+    smp_wmb();
+    uc->cpu->icount_decr_ptr->u16.high = -1;
+}
+
+// Go on after a hook asked for a stop, but keep one from another thread.
+static void revert_uc_emu_stop(uc_engine *uc)
+{
+    uc->stop_request = false;
+    uc->cpu->exit_request = 0;
+    uc->cpu->tcg_exit_req = 0;
+    uc->cpu->icount_decr_ptr->u16.high = 0;
+    // Pairs with the first smp_wmb in exit_at_next_tb().
+    smp_mb();
+    if (uc->stop_pending) {
+        exit_at_next_tb(uc);
+    }
+}
+
 #define TIMEOUT_STEP 2 // microseconds
 static void *_timeout_fn(void *arg)
 {
@@ -1211,6 +1237,8 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     }
     uc->skip_sync_pc_on_exit = false;
     uc->stop_request = false;
+    uc->stop_pending = false;
+    qemu_thread_get_self(&uc->emu_thread);
 
     uc->emu_count = count;
     // remove count hook if counting isn't necessary
@@ -1280,6 +1308,15 @@ UNICORN_EXPORT
 uc_err uc_emu_stop(uc_engine *uc)
 {
     UC_INIT(uc);
+
+    if (!qemu_thread_is_self(&uc->emu_thread)) {
+        uc->stop_pending = true;
+        if (!uc->emulation_done) {
+            exit_at_next_tb(uc);
+        }
+        return UC_ERR_OK;
+    }
+
     uc->stop_request = true;
     uc_err err = break_translation_loop(uc);
     restore_jit_state(uc);

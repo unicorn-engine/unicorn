@@ -24,6 +24,7 @@
 
 #include "sysemu/tcg.h"
 #include "sysemu/cpus.h"
+#include "qemu/atomic.h"
 #include "qemu/bitmap.h"
 #include "tcg/tcg.h"
 #include "exec/tb-hash.h"
@@ -81,6 +82,17 @@ static void cpu_handle_guest_debug(CPUState *cpu)
     cpu->stopped = true;
 }
 
+/* Clear the exit request, but keep a stop that another thread asks for now. */
+static void clear_exit_request(struct uc_struct *uc)
+{
+    uc->cpu->exit_request = 0;
+    /* Pairs with the first smp_wmb in exit_at_next_tb(). */
+    smp_mb();
+    if (uc->stop_pending) {
+        cpu_exit(uc->cpu);
+    }
+}
+
 static int tcg_cpu_exec(struct uc_struct *uc)
 {
     int r;
@@ -95,6 +107,12 @@ static int tcg_cpu_exec(struct uc_struct *uc)
             uc->quit_request = false;
             uc->size_recur_mem = 0;
             r = cpu_exec(uc, cpu);
+            /* Pairs with the first smp_wmb in exit_at_next_tb(). */
+            smp_mb();
+            if (uc->stop_pending) {
+                uc->stop_pending = false;
+                uc->stop_request = true;
+            }
 
             // quit current TB but continue emulating?
             if (uc->quit_request && !uc->stop_request) {
@@ -103,7 +121,7 @@ static int tcg_cpu_exec(struct uc_struct *uc)
 
                 // resume cpu
                 cpu->halted = 0;
-                cpu->exit_request = 0;
+                clear_exit_request(uc);
                 cpu->exception_index = -1;
                 cpu_resume(cpu);
             } else if (uc->stop_request) {
@@ -207,7 +225,7 @@ void resume_all_vcpus(struct uc_struct* uc)
 {
     CPUState *cpu = uc->cpu;
     cpu->halted = 0;
-    cpu->exit_request = 0;
+    clear_exit_request(uc);
     cpu->exception_index = -1;
     cpu_resume(cpu);
     /* static void qemu_tcg_cpu_loop(struct uc_struct *uc) */

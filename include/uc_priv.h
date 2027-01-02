@@ -398,6 +398,12 @@ struct uc_struct {
     QemuThread timer;    // timer for emulation timeout
     uint64_t timeout;    // timeout for uc_emu_start()
 
+    // The thread that runs uc_emu_start().
+    QemuThread emu_thread;
+    // Another thread called uc_emu_stop(). It becomes a stop_request once the
+    // current TB has ended.
+    volatile bool stop_pending;
+
     uint64_t invalid_addr; // invalid address to be accessed
     int invalid_error;     // invalid memory code: 1 = READ, 2 = WRITE, 3 = CODE
 
@@ -567,14 +573,6 @@ static inline uc_err break_translation_loop(uc_engine *uc)
     }
 
     return UC_ERR_OK;
-}
-
-static inline void revert_uc_emu_stop(uc_engine *uc)
-{
-    uc->stop_request = 0;
-    uc->cpu->exit_request = 0;
-    uc->cpu->tcg_exit_req = 0;
-    uc->cpu->icount_decr_ptr->u16.high = 0;
 }
 
 #ifdef UNICORN_TRACER

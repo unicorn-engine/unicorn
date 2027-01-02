@@ -1574,6 +1574,10 @@ static inline const TCGOpcode *tcg_swap_vecop_list(const TCGOpcode *n)
 
 bool tcg_can_emit_vecop_list(TCGContext *tcg_ctx, const TCGOpcode *, TCGType, unsigned);
 
+/* Tells helper_check_exit_request() that it is not at the start of a TB. The
+ * other bits are nonzero in a delay slot. */
+#define UC_EXIT_CHECK_IN_TB (1u << 31)
+
 void check_exit_request(TCGContext *tcg_ctx);
 
 void tcg_dump_ops(TCGContext *s, bool have_prefs, const char *headline);

@@ -136,6 +136,17 @@ int qemu_thread_create(struct uc_struct *uc, QemuThread *thread, const char *nam
     return 0;
 }
 
+void qemu_thread_get_self(QemuThread *thread)
+{
+    thread->data = NULL;
+    thread->tid = GetCurrentThreadId();
+}
+
+bool qemu_thread_is_self(QemuThread *thread)
+{
+    return GetCurrentThreadId() == thread->tid;
+}
+
 HANDLE qemu_thread_get_handle(QemuThread *thread)
 {
     QemuThreadData *data;

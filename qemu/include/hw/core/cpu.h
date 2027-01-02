@@ -316,8 +316,8 @@ struct CPUState {
     /* pointer to CPUArchState.cc */
     struct CPUClass *cc;
 
-    // Set to force TCG to stop executing linked TBs for this
-    // CPU and return to its top level loop.
+    // Set when the emulating thread itself asks for an exit, from a hook or
+    // for a memory error. Only then can TCG exit in the middle of a TB.
     volatile sig_atomic_t tcg_exit_req;
 };
 

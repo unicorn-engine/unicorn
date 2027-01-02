@@ -1025,6 +1025,75 @@ static void test_arm64_context_cp_reg(void)
     OK(uc_close(uc));
 }
 
+static void test_arm64_timeout_not_lost(void)
+{
+    uc_engine *uc;
+    // loop: add x0, x0, #1; ldr x1, [x2]; b loop
+    char code[] = "\x00\x04\x00\x91\x41\x00\x40\xf9\xfe\xff\xff\x17";
+    uint64_t x2 = code_start;
+    int i;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, code, sizeof(code) - 1,
+                    UC_CPU_ARM64_A72);
+    OK(uc_reg_write(uc, UC_ARM64_REG_X2, &x2));
+
+    // A run that misses its timeout never ends.
+    for (i = 0; i < 3000; i++) {
+        OK(uc_emu_start(uc, code_start, 0, 300, 0));
+    }
+
+    OK(uc_close(uc));
+}
+
+static void test_arm64_timeout_resume_callback(uc_engine *uc, uint64_t address,
+                                               uint32_t size, void *user_data)
+{
+    *(uint64_t *)user_data += 1;
+}
+
+static void test_arm64_timeout_resume(void)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    // loop: add x0, x0, #1; ldr x1, [x1]; nop; b loop
+    char code[] = "\x00\x04\x00\x91\x21\x00\x40\xf9\x1f\x20\x03\xd5"
+                  "\xfd\xff\xff\x17";
+    const uint64_t ring = 0x10000;
+    const uint64_t slots = 0x1000 / 8;
+    uint64_t hooked = 0;
+    uint64_t pc = code_start;
+    uint64_t x0 = 0;
+    uint64_t x1 = ring;
+    uint64_t i;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, code, sizeof(code) - 1,
+                    UC_CPU_ARM64_A72);
+    OK(uc_mem_map(uc, ring, 0x1000, UC_PROT_READ | UC_PROT_WRITE));
+    for (i = 0; i < slots; i++) {
+        uint64_t next = LEINT64(ring + (i + 1) % slots * 8);
+        OK(uc_mem_write(uc, ring + i * 8, &next, 8));
+    }
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+    // On the nop, which comes after the load.
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, test_arm64_timeout_resume_callback,
+                   &hooked, code_start + 8, code_start + 8));
+
+    // Each time round counts once, follows the ring once and calls the hook
+    // once, however often the timer stops the loop.
+    for (i = 0; i < 500; i++) {
+        OK(uc_emu_start(uc, pc, 0, 500, 0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X1, &x1));
+        TEST_CHECK(pc == code_start);
+        TEST_CHECK(x0 % slots == (x1 - ring) / 8);
+        TEST_CHECK(x0 == hooked);
+    }
+
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1050,4 +1119,6 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_context_hw_breakpoint",
               test_arm64_context_hw_breakpoint},
              {"test_arm64_context_cp_reg", test_arm64_context_cp_reg},
+             {"test_arm64_timeout_not_lost", test_arm64_timeout_not_lost},
+             {"test_arm64_timeout_resume", test_arm64_timeout_resume},
              {NULL, NULL}};
